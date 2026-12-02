@@ -33,8 +33,8 @@ flowchart LR
 - **Analytical Postflop EV Mini-Solver & Range Narrowing** (`backend/bot_ai/hybrid_bot.py`, `backend/bot_ai/equity.py`): Evaluates chip EV across candidate bet/raise sizes with MDF-based fold equity, calling-range selection penalties, EV blunder guardrails, and Monte Carlo range-vs-hand equity.
 - **4 Bot Profiles & Real-Time Opponent Modeling** (`backend/bot_ai/profiles.py`, `backend/bot_ai/opponent_model.py`):
   - `GTO Pro` (MCCFR+ Blueprint + EV Mini-Solver + Exploit)
-  - `TAG Köpekbalığı` (Tight-Aggressive)
-  - `LAG Avcı` (Loose-Aggressive)
+  - `TAG Shark` (Tight-Aggressive)
+  - `LAG Hunter` (Loose-Aggressive)
   - `Calling Station`
   - Bayesian-smoothed live HUD stats (`VPIP`, `PFR`, `3-Bet`, `Fold-to-Bet`, `AF`) adapting bluff frequency and thin value betting dynamically.
 
@@ -43,9 +43,9 @@ flowchart LR
 - Computes **BB/100 ± 95% CI**, **mbb/h**, and Maximum-Likelihood **Poker Elo** ratings, persisted in `backend/data/benchmark_history.json`.
 
 ### 4. Educational Coach & Local Ollama AI Chat
-- **Live Coach (`Koç` tab)**: Side-by-side **Pure Math EV** vs. **Bot GTO Output**, deduplicated **Exact Out Counter** + **4-2 Rule**, bet sizing EV formulas (`1/3 Pot`, `2/3 Pot`, `Pot`), and GTO factors (`MCCFR+`, `MDF`, `IP/OOP`, `Exploit`).
-- **Offline Streaming Chat (`Sohbet` tab)** (`backend/bot_ai/ollama_coach.py`): Streams Turkish coaching answers live from local **Ollama** (`keep_alive: 30m`) grounded in the exact cards, equity, outs, and EV numbers of the current hand.
-- **Action Timeline (`Akış`), Post-Hand X-Ray (`Analiz`), Hand History Replay & Web Audio SFX**.
+- **Live Coach:** Side-by-side **Pure Math EV** vs. **Bot GTO Output**, deduplicated **Exact Out Counter** + **4-2 Rule**, bet sizing EV formulas (`1/3 Pot`, `2/3 Pot`, `Pot`), and GTO factors (`MCCFR+`, `MDF`, `IP/OOP`, `Exploit`).
+- **Offline Streaming Chat** (`backend/bot_ai/ollama_coach.py`): Streams real-time coaching answers from local **Ollama** (`keep_alive: 30m`) grounded in the exact cards, equity, outs, and EV numbers of the current hand.
+- **Action Timeline, Post-Hand X-Ray, Hand History Replay & Web Audio SFX**.
 
 ---
 
@@ -58,11 +58,11 @@ Pre-trained blueprint included in the repository (`backend/data/mccfr_blueprint.
 
 | Anchor Opponent | Anchor Elo | Hands | Winrate (BB/100 ± 95% CI) | mbb/h | Result |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| Random Bot | 800 | 1,000 | `+405.37 ± 167.55` | `+4053.7` | Net Galibiyet |
-| Calling Station | 1100 | 1,000 | `+45.72 ± 98.33` | `+457.2` | Üstün |
-| TAG Köpekbalığı | 1350 | 1,000 | `+11.32 ± 127.87` | `+113.2` | Üstün |
-| LAG Avcı | 1400 | 1,000 | `+72.45 ± 154.69` | `+724.5` | Üstün |
-| Eski GTO v1 (120k) | 1550 | 1,000 | `+21.93 ± 150.85` | `+219.3` | Üstün |
+| Random Bot | 800 | 1,000 | `+405.37 ± 167.55` | `+4053.7` | Clear Win |
+| Calling Station | 1100 | 1,000 | `+45.72 ± 98.33` | `+457.2` | Ahead |
+| TAG Shark | 1350 | 1,000 | `+11.32 ± 127.87` | `+113.2` | Ahead |
+| LAG Hunter | 1400 | 1,000 | `+72.45 ± 154.69` | `+724.5` | Ahead |
+| Legacy GTO v1 (120k) | 1550 | 1,000 | `+21.93 ± 150.85` | `+219.3` | Ahead |
 
 ---
 
