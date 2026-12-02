@@ -1,0 +1,78 @@
+[
+  {
+    "run_id": "e33f549f",
+    "timestamp": "2026-12-02T15:36:56.348931+00:00",
+    "blueprint_iterations": 600000,
+    "infosets": 3494,
+    "avg_regret": 0.056268,
+    "pairs_per_opponent": 500,
+    "total_hands": 5000,
+    "elo": 1614,
+    "tier_tr": "Pro",
+    "overall_bb_per_100": 111.36,
+    "overall_mbb_per_hand": 1113.6,
+    "elapsed_seconds": 4.92,
+    "matches": [
+      {
+        "opponent_key": "random_bot",
+        "opponent_name": "Rastgele Bot",
+        "anchor_elo": 800,
+        "pairs": 500,
+        "hands": 1000,
+        "bb_per_100": 405.37,
+        "ci95_bb_per_100": 167.55,
+        "mbb_per_hand": 4053.7,
+        "win_prob": 0.9997,
+        "verdict_tr": "Net Galibiyet"
+      },
+      {
+        "opponent_key": "calling_station",
+        "opponent_name": "Calling Station",
+        "anchor_elo": 1100,
+        "pairs": 500,
+        "hands": 1000,
+        "bb_per_100": 45.72,
+        "ci95_bb_per_100": 98.33,
+        "mbb_per_hand": 457.2,
+        "win_prob": 0.8616,
+        "verdict_tr": "Üstün"
+      },
+      {
+        "opponent_key": "tag",
+        "opponent_name": "TAG Köpekbalığı",
+        "anchor_elo": 1350,
+        "pairs": 500,
+        "hands": 1000,
+        "bb_per_100": 11.32,
+        "ci95_bb_per_100": 127.87,
+        "mbb_per_hand": 113.2,
+        "win_prob": 0.6113,
+        "verdict_tr": "Üstün"
+      },
+      {
+        "opponent_key": "lag",
+        "opponent_name": "LAG Avcı",
+        "anchor_elo": 1400,
+        "pairs": 500,
+        "hands": 1000,
+        "bb_per_100": 72.45,
+        "ci95_bb_per_100": 154.69,
+        "mbb_per_hand": 724.5,
+        "win_prob": 0.9477,
+        "verdict_tr": "Üstün"
+      },
+      {
+        "opponent_key": "gto_baseline_v1",
+        "opponent_name": "Eski GTO v1 (120k El)",
+        "anchor_elo": 1550,
+        "pairs": 500,
+        "hands": 1000,
+        "bb_per_100": 21.93,
+        "ci95_bb_per_100": 150.85,
+        "mbb_per_hand": 219.3,
+        "win_prob": 0.7062,
+        "verdict_tr": "Üstün"
+      }
+    ]
+  }
+]
