@@ -81,7 +81,7 @@ def test_all_bot_profiles_heads_up_and_six_max_simulation():
                 assert advice["gto_mix_note"]
                 assert "outs_analysis" in advice
                 assert "math_ev_breakdown" in advice
-                assert len(advice["bot_strategy_factors"]) == 4
+                assert len(advice["bot_strategy_factors"]) >= 4
                 assert "math_vs_bot_comparison" in advice
             dec = decide_action(table6, actor, table6.seats[actor].profile, models6, bp, rng=rng)
             table6.apply_action(actor, dec.action, dec.amount, thought=dec.thought)

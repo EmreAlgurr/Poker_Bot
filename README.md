@@ -1,8 +1,8 @@
 # NeonHoldem AI — No-Limit Texas Hold'em Poker Bot & GTO Coach
 
-A full-stack No-Limit Texas Hold'em web application featuring a **Hybrid Pro + MCCFR+ GTO AI Engine**, a **Duplicate-Dealing Poker Elo Benchmark Arena**, an **Educational Math vs. GTO Coach**, and an offline **Local Ollama AI Chat Coach**.
+A full-stack No-Limit Texas Hold'em web application featuring a **C++20 OpenMP Poker AI Engine** (**5M-Hand MCCFR+ Blueprint** + **Real-Time PioSOLVER-Style DCFR Postflop Subgame Solver** with exact 1,326-combo card removal), a **Deterministic Duplicate-Dealing Poker Elo Benchmark Arena**, an **Educational Math vs. GTO Coach**, and an offline **Local Ollama AI Chat Coach**.
 
-Built with **Python (FastAPI)** and **React + TypeScript + Tailwind CSS**.
+Built with **C++20 (OpenMP)**, **Python (FastAPI)**, and **React + TypeScript + Tailwind CSS**.
 
 ---
 
@@ -12,9 +12,9 @@ Built with **Python (FastAPI)** and **React + TypeScript + Tailwind CSS**.
 flowchart LR
     UI["React + TypeScript UI\n(Lobby, Table, Coach, GTO Lab)"] -->|"REST + Streaming Proxy /api"| API["FastAPI Backend"]
     API --> Engine["Poker Engine\n(Bitmask 7-Card Eval + NLHE State Machine)"]
-    API --> Bot["Hybrid Pro + MCCFR+ Bot\n(600k Blueprint + EV Mini-Solver + Bayesian Exploit)"]
-    API --> Arena["Duplicate Elo Benchmark Arena\n(Mirrored Dealing + MLE Elo Solver)"]
-    API --> Coach["Educational Coach\n(Exact Outs, 4-2 Rule, Math EV, MDF)"]
+    API --> Bot["C++20 OpenMP + Hybrid Bot\n(5M Blueprint + Live DCFR Subgame Solver + 1326 Range Tracker)"]
+    API --> Arena["Duplicate Elo Benchmark Arena\n(Fixed-Seed Mirrored Dealing + MLE Elo Solver)"]
+    API --> Coach["Educational Coach\n(Exact Outs, 4-2 Rule, Math EV, Live C++ Exploitability)"]
     Coach -->|"Grounded Prompt + NDJSON Stream"| Ollama["Local Ollama LLM\n(e.g. qwen2.5:7b on GPU)"]
 ```
 
@@ -28,9 +28,9 @@ flowchart LR
   - **1v1 Heads-Up** (Dealer posts SB and acts first preflop; BB acts first postflop) & **6-Max** (`UTG` -> `HJ` -> `CO` -> `BTN` -> `SB` -> `BB`).
   - Exact side pots, dead money handling, split pots with clockwise odd-chip rule, short all-in non-reopening rule, auto-runout, and rebuys.
 
-### 2. Multi-Core MCCFR+ GTO & Hybrid Pro Bot AI
-- **External Sampling MCCFR+ (Linear CFR)** (`backend/bot_ai/mccfr.py`): Zero-allocation bitmask postflop bucketing + multi-core parallel training (`ProcessPoolExecutor`) with **exact pickle checkpointing** (`mccfr_checkpoint.pkl`) so regret and strategy sums resume without loss.
-- **Analytical Postflop EV Mini-Solver & Range Narrowing** (`backend/bot_ai/hybrid_bot.py`, `backend/bot_ai/equity.py`): Evaluates chip EV across candidate bet/raise sizes with MDF-based fold equity, calling-range selection penalties, EV blunder guardrails, and Monte Carlo range-vs-hand equity.
+### 2. C++20 OpenMP Engine, Live DCFR Subgame Solver & Hybrid Pro Bot AI
+- **C++20 Multi-Core MCCFR+ Blueprint Trainer** (`backend/cpp_engine/mccfr_engine.hpp`, `backend/bot_ai/cpp_bridge.py`): Compiled with `-O3 -march=native -fopenmp` (~**1,000,000 hands/sec** on 14 CPU threads — ~270× faster than Python), 16-bucket preflop/postflop × 4-texture abstraction (`6,930` infosets), and lossless binary checkpointing (`cpp_mccfr_v3.bin`).
+- **Real-Time Postflop DCFR Subgame Solver** (`backend/cpp_engine/subgame_solver.hpp`, `backend/bot_ai/range_tracker.py`): Solves exact **1,326-combo blocker-aware** Nash Equilibria on **Turn** (exact 44-river-runout average) and **River** using Discounted CFR (Brown & Sandholm 2019), reporting exact **Best-Response Exploitability (% of pot)** in `15–90 ms`.
 - **4 Bot Profiles & Real-Time Opponent Modeling** (`backend/bot_ai/profiles.py`, `backend/bot_ai/opponent_model.py`):
   - `GTO Pro` (MCCFR+ Blueprint + EV Mini-Solver + Exploit)
   - `TAG Shark` (Tight-Aggressive)
@@ -51,18 +51,19 @@ flowchart LR
 
 ## Verified Training & Elo Benchmark Results
 
-Pre-trained blueprint included in the repository (`backend/data/mccfr_blueprint.json` & `mccfr_checkpoint.pkl`):
-- **Training:** `600,000` External Sampling MCCFR+ iterations across 8 CPU cores (`163.4s`) · `3,494` infosets · `avg_regret: 0.056268`.
-- **Duplicate Elo Benchmark (`500 pairs/opponent = 5,000 hands`, `4.92s`):**
-  - **Poker Elo:** **`1614` (Pro)** · **Overall:** **`+111.36 BB/100`** (`+1113.6 mbb/h`)
+Pre-trained C++20 v3 blueprint included in the repository (`backend/data/mccfr_blueprint.json` & `cpp_mccfr_v3.bin`):
+- **C++20 OpenMP Training:** **`5,000,000`** External Sampling MCCFR+ iterations across 14 CPU threads (`~12s` total, ~1M hands/sec) · `6,930` rich 16-bucket infosets · `avg_regret: 0.001742`.
+- **Real-Time DCFR Subgame Solver:** Solves River (`~15–40 ms`) and Turn (`~50–150 ms`) to **`< 0.25% pot` exact Best-Response Nash Exploitability**.
+- **Deterministic Duplicate Elo Benchmark (`seed=424242`, `500 pairs/opponent = 5,000 hands`):**
+  - **Poker Elo:** **`1553` (Strong)** · **Overall:** **`+68.86 BB/100`** (`+688.6 mbb/h`)
 
 | Anchor Opponent | Anchor Elo | Hands | Winrate (BB/100 ± 95% CI) | mbb/h | Result |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| Random Bot | 800 | 1,000 | `+405.37 ± 167.55` | `+4053.7` | Clear Win |
-| Calling Station | 1100 | 1,000 | `+45.72 ± 98.33` | `+457.2` | Ahead |
-| TAG Shark | 1350 | 1,000 | `+11.32 ± 127.87` | `+113.2` | Ahead |
-| LAG Hunter | 1400 | 1,000 | `+72.45 ± 154.69` | `+724.5` | Ahead |
-| Legacy GTO v1 (120k) | 1550 | 1,000 | `+21.93 ± 150.85` | `+219.3` | Ahead |
+| Random Bot | 800 | 1,000 | `+203.36 ± 127.45` | `+2033.6` | Clear Win |
+| Calling Station | 1100 | 1,000 | `+26.15 ± 55.20` | `+261.5` | Ahead |
+| TAG Shark | 1350 | 1,000 | `+19.59 ± 53.55` | `+195.9` | Ahead |
+| LAG Hunter | 1400 | 1,000 | `+96.64 ± 112.84` | `+966.4` | Ahead |
+| Legacy GTO v1 (120k) | 1550 | 1,000 | `-1.43 ± 76.64` | `-14.3` | Even |
 
 ---
 
@@ -104,9 +105,14 @@ Pre-trained blueprint included in the repository (`backend/data/mccfr_blueprint.
 
 ## CLI Tools & Testing
 
-- **Run all tests (19 tests):**
+- **Run all tests (23 tests):**
   ```powershell
   .\backend\.venv\Scripts\python.exe -m pytest backend\tests -v
+  ```
+
+- **Rebuild C++20 OpenMP DLL from source (MSYS2 MinGW64 `g++`):**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File backend\cpp_engine\build.ps1
   ```
 
 - **Resume MCCFR+ training (multi-core):**
@@ -132,10 +138,11 @@ Pre-trained blueprint included in the repository (`backend/data/mccfr_blueprint.
 ```text
 ├── backend/
 │   ├── main.py                  # FastAPI endpoints & streaming coach chat
+│   ├── cpp_engine/              # C++20 OpenMP evaluator, DCFR subgame solver & MCCFR+ DLL
 │   ├── poker_engine/            # Card encoding, bitmask evaluator, NLHE table state machine
-│   ├── bot_ai/                  # MCCFR+ trainer, EV mini-solver, benchmark, coach, Ollama
+│   ├── bot_ai/                  # C++ bridge, 1326 range tracker, hybrid bot, benchmark, coach, Ollama
 │   ├── storage/                 # Hand history JSON persistence
-│   ├── data/                    # Pre-trained 600k blueprint, checkpoint, benchmark history
+│   ├── data/                    # Pre-trained 5M C++ blueprint, binary checkpoint, benchmark history
 │   └── tests/                   # Pytest unit & API integration suites
 ├── frontend/
 │   └── src/

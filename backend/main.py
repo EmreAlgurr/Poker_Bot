@@ -28,6 +28,7 @@ from bot_ai.benchmark import (
     run_full_benchmark,
 )
 from bot_ai.coach import analyze_completed_hand, get_live_coach_advice
+from bot_ai.cpp_bridge import cpp_mccfr_train, cpp_status, is_cpp_available
 from bot_ai.hybrid_bot import decide_action
 from bot_ai.mccfr import BlueprintLookup, MCCFRTrainer
 from bot_ai.ollama_coach import (
@@ -45,6 +46,7 @@ from storage.hand_history import HandHistoryStore
 DATA_DIR = os.path.join(_BACKEND_DIR, "data")
 BLUEPRINT_PATH = os.path.join(DATA_DIR, "mccfr_blueprint.json")
 CHECKPOINT_PATH = os.path.join(DATA_DIR, "mccfr_checkpoint.pkl")
+CPP_CHECKPOINT_PATH = os.path.join(DATA_DIR, "cpp_mccfr_v3.bin")
 HISTORY_PATH = os.path.join(DATA_DIR, "hand_history.json")
 
 
@@ -256,11 +258,11 @@ class RebuyRequest(BaseModel):
 
 
 class TrainRequest(BaseModel):
-    iterations: int = Field(default=100000, ge=1000, le=1000000)
+    iterations: int = Field(default=1000000, ge=1000, le=20000000)
 
 
 class BenchmarkRequest(BaseModel):
-    pairs_per_opponent: int = Field(default=200, ge=50, le=1000)
+    pairs_per_opponent: int = Field(default=500, ge=50, le=2500)
 
 
 class ChatMessageIn(BaseModel):
@@ -334,13 +336,15 @@ def health() -> Dict[str, Any]:
         "status": "ok",
         "blueprint": {
             "loaded": blueprint.loaded,
+            "version": blueprint.version,
             "algorithm": blueprint.algorithm,
             "total_iterations": blueprint.total_iterations,
             "infosets": blueprint.infosets,
             "avg_regret": blueprint.avg_regret,
             "strategy_delta": blueprint.strategy_delta,
-            "has_checkpoint": os.path.exists(CHECKPOINT_PATH),
+            "has_checkpoint": os.path.exists(CPP_CHECKPOINT_PATH) or os.path.exists(CHECKPOINT_PATH),
         },
+        "cpp_engine": cpp_status(),
         "latest_elo": latest_bench["elo"] if latest_bench else None,
         "latest_tier": latest_bench["tier_tr"] if latest_bench else None,
     }
@@ -537,28 +541,41 @@ def start_mccfr_training(req: TrainRequest) -> Dict[str, Any]:
         train_status.target = req.iterations
         train_status.last_message = "Çok-çekirdekli eğitim başlatılıyor..."
 
-    workers = min(8, os.cpu_count() or 4)
+    use_cpp = is_cpp_available()
+    workers = min(14 if use_cpp else 8, os.cpu_count() or 4)
 
     def _run() -> None:
         try:
-            trainer = MCCFRTrainer(seed=int(time.time()))
-            trainer.load_checkpoint(CHECKPOINT_PATH, blueprint_fallback_path=BLUEPRINT_PATH)
-
             def _cb(done: int, total: int, infosets: int) -> None:
                 with train_status.lock:
                     train_status.done = done
                     train_status.target = total
                     train_status.infosets = infosets
-                    train_status.last_message = f"{done:,}/{total:,} iterasyon tamamlandı ({workers} çekirdek)"
+                    engine_tag = "C++20 OpenMP" if use_cpp else "Python"
+                    train_status.last_message = f"{done:,}/{total:,} el tamamlandı ({workers} çekirdek · {engine_tag})"
 
-            stats = trainer.train_parallel(
-                iterations=req.iterations,
-                workers=workers,
-                sync_rounds=4,
-                progress_callback=_cb,
-            )
-            trainer.save_checkpoint(CHECKPOINT_PATH)
-            trainer.save_blueprint(BLUEPRINT_PATH)
+            if use_cpp:
+                stats = cpp_mccfr_train(
+                    checkpoint_path=CPP_CHECKPOINT_PATH,
+                    blueprint_json_path=BLUEPRINT_PATH,
+                    iterations=req.iterations,
+                    num_threads=workers,
+                    seed=int(time.time()),
+                    reset_from_scratch=False,
+                    progress_callback=_cb,
+                )
+            else:
+                trainer = MCCFRTrainer(seed=int(time.time()))
+                trainer.load_checkpoint(CHECKPOINT_PATH, blueprint_fallback_path=BLUEPRINT_PATH)
+                stats = trainer.train_parallel(
+                    iterations=req.iterations,
+                    workers=workers,
+                    sync_rounds=max(4, req.iterations // 25000),
+                    progress_callback=_cb,
+                )
+                trainer.save_checkpoint(CHECKPOINT_PATH)
+                trainer.save_blueprint(BLUEPRINT_PATH)
+
             blueprint.load(BLUEPRINT_PATH)
             with train_status.lock:
                 train_status.done = req.iterations
@@ -588,9 +605,11 @@ def get_mccfr_status() -> Dict[str, Any]:
             "total_iterations": blueprint.total_iterations,
             "avg_regret": blueprint.avg_regret,
             "strategy_delta": blueprint.strategy_delta,
-            "has_checkpoint": os.path.exists(CHECKPOINT_PATH),
+            "has_checkpoint": os.path.exists(CPP_CHECKPOINT_PATH) or os.path.exists(CHECKPOINT_PATH),
             "training_history": blueprint.training_history,
-            "cpu_workers": min(8, os.cpu_count() or 4),
+            "cpu_workers": min(14 if is_cpp_available() else 8, os.cpu_count() or 4),
+            "cpp_available": is_cpp_available(),
+            "algorithm": blueprint.algorithm,
             "loaded": blueprint.loaded,
             "message": train_status.last_message,
         }
@@ -612,7 +631,7 @@ def start_benchmark(req: BenchmarkRequest) -> Dict[str, Any]:
                 blueprint_path=BLUEPRINT_PATH,
                 snapshot_v1_path=DEFAULT_SNAPSHOT_V1_PATH,
                 pairs_per_opponent=req.pairs_per_opponent,
-                base_seed=int(time.time()) % 100000,
+                base_seed=424242,
                 store=benchmark_store,
             )
             with bench_status.lock:

@@ -136,7 +136,7 @@ def play_duplicate_pair(
             actor = table.current_actor
             if actor == challenger_seat:
                 dec: BotDecision = decide_action(
-                    table, actor, "gto_pro", models, challenger_bp, rng=rng, fast_mode=True
+                    table, actor, "gto_pro", models, challenger_bp, rng=rng, fast_mode=True, use_subgame_solver=True
                 )
                 table.apply_action(actor, dec.action, dec.amount)
             else:
@@ -145,7 +145,7 @@ def play_duplicate_pair(
                     table.apply_action(actor, act, amt)
                 else:
                     dec = decide_action(
-                        table, actor, opp_prof, models, opp_bp, rng=rng, fast_mode=True
+                        table, actor, opp_prof, models, opp_bp, rng=rng, fast_mode=True, use_subgame_solver=False
                     )
                     table.apply_action(actor, dec.action, dec.amount)
 

@@ -11,6 +11,13 @@ from poker_engine.cards import canonical_hand_key
 from poker_engine.evaluator import evaluate_with_description
 from poker_engine.game import LegalActions, PokerTable
 
+from .cpp_bridge import (
+    cpp_estimate_equity,
+    cpp_fast_postflop_bucket,
+    cpp_preflop_bucket,
+    cpp_solve_postflop_subgame,
+    is_cpp_available,
+)
 from .equity import (
     analyze_board_texture,
     build_opponent_range,
@@ -25,6 +32,7 @@ from .preflop_ranges import (
     hand_strength_percentile,
 )
 from .profiles import BotProfile, get_profile
+from .range_tracker import build_1326_range
 
 
 @dataclass
@@ -244,6 +252,7 @@ def decide_action(
     blueprint: BlueprintLookup,
     rng: Optional[random.Random] = None,
     fast_mode: bool = False,
+    use_subgame_solver: bool = True,
 ) -> BotDecision:
     """Choose a legal action and construct a detailed Turkish explanation."""
     r = rng or random.Random()
@@ -295,7 +304,10 @@ def decide_action(
             to_call_bb=to_call_bb,
         )
 
-        pre_bucket = hand_preflop_bucket(hand_key)
+        if blueprint.version >= 3 and is_cpp_available():
+            pre_bucket = cpp_preflop_bucket(seat.hole_cards[0], seat.hole_cards[1])
+        else:
+            pre_bucket = hand_preflop_bucket(hand_key)
         mccfr_raw = blueprint.query(
             street=0,
             role=role,
@@ -405,7 +417,11 @@ def decide_action(
     _, cat_name, hand_detail, _ = evaluate_with_description(seat.hole_cards + table.board)
     texture = analyze_board_texture(table.board)
     draws = detect_draws(seat.hole_cards, table.board)
-    bucket, tex_bucket = fast_postflop_bucket(seat.hole_cards, table.board)
+    cpp_ok = is_cpp_available()
+    if blueprint.version >= 3 and cpp_ok:
+        bucket, tex_bucket = cpp_fast_postflop_bucket(seat.hole_cards, table.board)
+    else:
+        bucket, tex_bucket = fast_postflop_bucket(seat.hole_cards, table.board)
 
     opp_vpip = primary_opp.vpip if primary_opp else 0.30
     opp_fold_to_bet = primary_opp.fold_to_bet if primary_opp else 0.42
@@ -415,23 +431,43 @@ def decide_action(
         for ev in table.hand_events
         if ev.kind == "action" and ev.street != "preflop" and ev.seat != seat_idx and ev.action in ("bet", "raise", "all_in")
     )
-    opp_range = build_opponent_range(
-        was_preflop_raiser=opp_was_pfr,
-        vpip_est=opp_vpip,
-        is_heads_up=(len(table.seats) == 2),
-        street_aggression=postflop_agg_cnt,
-        preflop_raises=facing_raises_pre,
-    )
 
-    mc_iters = (110 if fast_mode else 360) if num_opp == 1 else (90 if fast_mode else 260)
-    equity = estimate_equity(
-        hero_cards=seat.hole_cards,
-        board=table.board,
-        num_opponents=num_opp,
-        opponent_range=opp_range,
-        iterations=mc_iters,
-        rng=r,
-    )
+    opp_range_1326: Optional[List[float]] = None
+    hero_range_1326: Optional[List[float]] = None
+    if cpp_ok and num_opp == 1 and active_opponents:
+        opp_seat_idx = active_opponents[0].seat_idx
+        max_c = 150 if fast_mode else 340
+        opp_range_1326 = build_1326_range(table, opp_seat_idx, primary_opp, max_active_combos=max_c)
+        if profile.key == "gto_pro" and use_subgame_solver and len(table.board) in (4, 5):
+            hero_range_1326 = build_1326_range(table, seat_idx, None, max_active_combos=max_c)
+
+    if cpp_ok:
+        mc_iters = (260 if fast_mode else 650) if num_opp == 1 else (180 if fast_mode else 450)
+        equity = cpp_estimate_equity(
+            hero_cards=seat.hole_cards,
+            board=table.board,
+            num_opponents=num_opp,
+            range_weights_1326=opp_range_1326,
+            iterations=mc_iters,
+            seed=r.randint(1, 2_000_000_000),
+        )
+    else:
+        opp_range = build_opponent_range(
+            was_preflop_raiser=opp_was_pfr,
+            vpip_est=opp_vpip,
+            is_heads_up=(len(table.seats) == 2),
+            street_aggression=postflop_agg_cnt,
+            preflop_raises=facing_raises_pre,
+        )
+        mc_iters = (110 if fast_mode else 360) if num_opp == 1 else (90 if fast_mode else 260)
+        equity = estimate_equity(
+            hero_cards=seat.hole_cards,
+            board=table.board,
+            num_opponents=num_opp,
+            opponent_range=opp_range,
+            iterations=mc_iters,
+            rng=r,
+        )
 
     # Effective equity adds slight implied odds for strong draws on flop/turn
     implied_bonus = draws["draw_equity_bonus"] * 0.25 if (table.phase in ("flop", "turn") and spr >= 1.5) else 0.0
@@ -473,26 +509,84 @@ def decide_action(
         opp_fold_to_bet=opp_fold_to_bet,
     )
 
-    # Blend EV Mini-Solver probabilities with MCCFR+ Blueprint (weighted by profile)
-    w_mccfr = profile.mccfr_weight * (1.0 if num_opp == 1 else 0.45)
-    blended = {
-        act: (1.0 - w_mccfr) * ev_probs[act] + w_mccfr * mccfr_3way[act]
-        for act in ("fold", "call", "raise")
-    }
-    blended["raise"] *= profile.aggression_mult
-    if profile.key == "calling_station":
-        shift = blended["raise"] * 0.65
-        blended["raise"] -= shift
-        blended["call"] += shift
+    # Real-Time C++20 DCFR Postflop Subgame Solver (Turn & River, exact 1326-combo blockers!)
+    subgame_info: Optional[Dict[str, Any]] = None
+    if (
+        profile.key == "gto_pro"
+        and use_subgame_solver
+        and cpp_ok
+        and num_opp == 1
+        and len(table.board) in (4, 5)
+        and hero_range_1326 is not None
+        and opp_range_1326 is not None
+    ):
+        is_river = len(table.board) == 5
+        sg_iters = (70 if is_river else 35) if fast_mode else (160 if is_river else 85)
+        sg_target = (0.45 if is_river else 0.80) if fast_mode else (0.25 if is_river else 0.45)
+        min_r_add = max(table.big_blind, legal.min_raise_to - seat.street_bet) if (legal.can_bet or legal.can_raise) else table.big_blind
+        subgame_info = cpp_solve_postflop_subgame(
+            board=table.board,
+            hero_cards=seat.hole_cards,
+            hero_is_oop=not is_ip,
+            pot=float(table.pot),
+            eff_stack=float(eff_stack - seat.street_bet),
+            to_call=float(legal.call_amount),
+            hero_street_bet=int(seat.street_bet),
+            min_raise_add=int(min_r_add),
+            hero_range_1326=hero_range_1326,
+            opp_range_1326=opp_range_1326,
+            max_iters=sg_iters,
+            target_exploitability_pct=sg_target,
+        )
 
-    # Strict EV Blunder Guardrail: zero out actions losing > 0.25*pot vs best EV
-    if profile.key in ("gto_pro", "tag") and ev_summary:
-        best_ev_key = max(ev_summary.items(), key=lambda kv: kv[1])[0]
-        best_ev_val = ev_summary[best_ev_key]
-        blunder_cut = best_ev_val - 0.25 * max(float(table.pot), float(table.big_blind))
-        for k, ev_val in ev_summary.items():
-            if k != best_ev_key and ev_val < blunder_cut:
-                blended[k] = 0.0
+    if subgame_info is not None:
+        sg_p = dict(subgame_info["probs"])
+        # Adapt solver bluff frequency to opponent fold tendency (don't bluff Calling Stations / Random bots!)
+        if eff_equity < 0.30 and exploit["bluff_mult"] < 0.90:
+            cut = sg_p["raise"] * (1.0 - max(0.20, exploit["bluff_mult"]))
+            sg_p["raise"] -= cut
+            if legal.can_check:
+                sg_p["call"] += cut
+            else:
+                sg_p["fold"] += cut
+        # Blend 65% exact C++ DCFR Subgame Nash + 35% Exploitative EV Mini-Solver
+        blended = {
+            act: 0.65 * sg_p[act] + 0.35 * ev_probs[act]
+            for act in ("fold", "call", "raise")
+        }
+        # Never punt a huge re-raise/all-in bluff facing a bet with < 18% equity & no draw
+        if legal.call_amount > 0 and eff_equity < 0.18 and not has_strong_draw:
+            blended["raise"] = 0.0
+        # Keep EV Blunder Guardrail active so extreme negative-EV punts are always blocked
+        if ev_summary:
+            best_ev_key = max(ev_summary.items(), key=lambda kv: kv[1])[0]
+            best_ev_val = ev_summary[best_ev_key]
+            blunder_cut = best_ev_val - 0.30 * max(float(table.pot), float(table.big_blind))
+            for k, ev_val in ev_summary.items():
+                if k != best_ev_key and ev_val < blunder_cut:
+                    blended[k] = 0.0
+        best_ev_raise_to = subgame_info["best_raise_to"]
+    else:
+        # Blend EV Mini-Solver probabilities with MCCFR+ Blueprint (weighted by profile)
+        w_mccfr = profile.mccfr_weight * (1.0 if num_opp == 1 else 0.45)
+        blended = {
+            act: (1.0 - w_mccfr) * ev_probs[act] + w_mccfr * mccfr_3way[act]
+            for act in ("fold", "call", "raise")
+        }
+        blended["raise"] *= profile.aggression_mult
+        if profile.key == "calling_station":
+            shift = blended["raise"] * 0.65
+            blended["raise"] -= shift
+            blended["call"] += shift
+
+        # Strict EV Blunder Guardrail: zero out actions losing > 0.25*pot vs best EV
+        if profile.key in ("gto_pro", "tag") and ev_summary:
+            best_ev_key = max(ev_summary.items(), key=lambda kv: kv[1])[0]
+            best_ev_val = ev_summary[best_ev_key]
+            blunder_cut = best_ev_val - 0.25 * max(float(table.pot), float(table.big_blind))
+            for k, ev_val in ev_summary.items():
+                if k != best_ev_key and ev_val < blunder_cut:
+                    blended[k] = 0.0
 
     if legal.can_check:
         blended["call"] += blended["fold"]
@@ -514,20 +608,25 @@ def decide_action(
             chosen_act, chosen_amt = "call", legal.call_amount
     else:
         target = best_ev_raise_to
-        if profile.key == "gto_pro":
+        if profile.key == "gto_pro" and subgame_info is None:
             l_share = mccfr_raw.get("l", 0.25) + mccfr_raw.get("a", 0.05)
             m_share = mccfr_raw.get("m", 0.5)
             if legal.can_bet and l_share > m_share and target < int(round(table.pot * 0.7)):
                 target = int(round(0.5 * target + 0.5 * table.pot * 0.75))
-        if spr <= 1.20 and eff_equity >= 0.55:
+        if subgame_info is None and spr <= 1.20 and eff_equity >= 0.55:
             target = legal.max_raise_to
         chosen_act, chosen_amt = _clamp_raise(target, legal)
 
     draw_txt = f" | Çekiliş: {', '.join(draws['draw_labels'])}" if draws["draw_labels"] else ""
+    sg_txt = (
+        f" [C++ DCFR Subgame Solver · Exploitability %{subgame_info['exploitability_pct']:.2f} pot · {subgame_info['elapsed_ms']:.0f}ms]"
+        if subgame_info is not None
+        else ""
+    )
     reason = (
         f"El: {hand_detail}{draw_txt}. "
         f"Equity %{equity*100:.1f} vs Pot Odds %{pot_odds*100:.1f} (SPR {spr}). "
-        f"{chosen_act.upper()}" + (f" ({chosen_amt})" if chosen_amt > 0 else "") + " seçildi."
+        f"{chosen_act.upper()}" + (f" ({chosen_amt})" if chosen_amt > 0 else "") + f" seçildi.{sg_txt}"
     )
 
     return BotDecision(
@@ -541,9 +640,10 @@ def decide_action(
             "spr": spr,
             "board_texture": texture["tags"],
             "draws": draws["draw_labels"],
-            "mccfr_probs": {k: round(v * 100, 1) for k, v in mccfr_3way.items()},
+            "mccfr_probs": {k: round(v * 100, 1) for k, v in (subgame_info["probs"] if subgame_info else mccfr_3way).items()},
             "final_probs": {k: round(v * 100, 1) for k, v in final_probs.items()},
             "ev_summary": ev_summary,
+            "subgame_solver": subgame_info,
             "exploit_note": exploit["note"],
             "decision_reason": reason,
             "chosen_action": chosen_act,

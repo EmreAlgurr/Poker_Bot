@@ -17,8 +17,8 @@ export const GtoLabModal: React.FC<GtoLabModalProps> = ({
   const [tab, setTab] = useState<'train' | 'benchmark'>('train');
   const [status, setStatus] = useState<MccfrStatus | null>(null);
   const [benchStatus, setBenchStatus] = useState<BenchmarkStatus | null>(null);
-  const [iters, setIters] = useState(150000);
-  const [pairs, setPairs] = useState(250);
+  const [iters, setIters] = useState(2000000);
+  const [pairs, setPairs] = useState(500);
   const [error, setError] = useState('');
 
   const refreshAll = () => {
@@ -139,12 +139,14 @@ export const GtoLabModal: React.FC<GtoLabModalProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-950/30 border border-emerald-500/25 rounded-2xl p-3.5">
                 <div className="flex items-center gap-2 text-emerald-200 font-semibold">
                   <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                  {status?.has_checkpoint
-                    ? 'Tam Checkpoint Kalıcı (Regret & Strateji toplamları kayıpsız diske yazılır)'
-                    : 'Blueprint diske kalıcı kaydedilir'}
+                  {status?.cpp_available
+                    ? 'C++20 OpenMP Motor + Canlı DCFR Subgame Solver Aktif (Kayıpsız Binary Checkpoint)'
+                    : status?.has_checkpoint
+                      ? 'Tam Checkpoint Kalıcı (Regret & Strateji toplamları kayıpsız diske yazılır)'
+                      : 'Blueprint diske kalıcı kaydedilir'}
                 </div>
                 <span className="text-[11px] text-slate-400">
-                  {status?.cpu_workers ?? 8} CPU çekirdeği paralel
+                  {status?.cpu_workers ?? 14} CPU çekirdeği paralel
                 </span>
               </div>
 
@@ -184,10 +186,10 @@ export const GtoLabModal: React.FC<GtoLabModalProps> = ({
                     onChange={(e) => setIters(Number(e.target.value))}
                     className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-white"
                   >
-                    <option value={50000}>+50,000 el (~8 sn)</option>
-                    <option value={150000}>+150,000 el (~22 sn)</option>
-                    <option value={300000}>+300,000 el (~45 sn)</option>
-                    <option value={500000}>+500,000 el (~75 sn)</option>
+                    <option value={500000}>+500,000 el (~3 sn · C++)</option>
+                    <option value={2000000}>+2,000,000 el (~10 sn · C++)</option>
+                    <option value={5000000}>+5,000,000 el (~25 sn · C++)</option>
+                    <option value={10000000}>+10,000,000 el (~50 sn · C++)</option>
                   </select>
                 </div>
 
@@ -256,9 +258,10 @@ export const GtoLabModal: React.FC<GtoLabModalProps> = ({
                     onChange={(e) => setPairs(Number(e.target.value))}
                     className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-white"
                   >
-                    <option value={100}>Hızlı — 100 Çift/Rakip (1,000 el)</option>
-                    <option value={250}>Standart — 250 Çift/Rakip (2,500 el)</option>
-                    <option value={500}>Hassas — 500 Çift/Rakip (5,000 el)</option>
+                    <option value={250}>Hızlı — 250 Çift/Rakip (2,500 el · Sabit Seed)</option>
+                    <option value={500}>Standart — 500 Çift/Rakip (5,000 el · Sabit Seed)</option>
+                    <option value={1000}>Hassas — 1,000 Çift/Rakip (10,000 el · Sabit Seed)</option>
+                    <option value={2000}>Pro — 2,000 Çift/Rakip (20,000 el · Sabit Seed)</option>
                   </select>
                 </div>
 

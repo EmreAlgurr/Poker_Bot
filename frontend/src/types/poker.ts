@@ -343,6 +343,8 @@ export interface MccfrStatus {
   has_checkpoint: boolean;
   training_history: TrainingHistoryEntry[];
   cpu_workers: number;
+  cpp_available?: boolean;
+  algorithm?: string;
   loaded: boolean;
   message: string;
 }

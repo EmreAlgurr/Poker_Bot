@@ -763,6 +763,7 @@ class BlueprintLookup:
 
     def __init__(self, blueprint_path: Optional[str] = None):
         self.loaded = False
+        self.version = 2
         self.total_iterations = 0
         self.infosets = 0
         self.avg_regret = 0.0
@@ -777,6 +778,7 @@ class BlueprintLookup:
     def load(self, path: str) -> None:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
+        self.version = int(data.get("version", 2))
         self.total_iterations = int(data.get("total_iterations", 0))
         self.avg_regret = float(data.get("avg_regret", 0.0))
         self.strategy_delta = float(data.get("strategy_delta", 0.0))
@@ -804,21 +806,36 @@ class BlueprintLookup:
         facing_bet: bool,
     ) -> Dict[str, float]:
         """Lookup closest matching blueprint strategy and return normalized probabilities."""
-        candidates = [
-            f"{street}|{role}|{bucket}|{tex}|{prior_agg}|{street_hist}",
-            f"{street}|{role}|{bucket}|{tex}|{min(1, prior_agg)}|{street_hist[-1:] if street_hist else ''}",
-            f"{street}|{role}|{bucket}|{tex}|0|{'m' if facing_bet else ''}",
-            f"{street}|{role}|{bucket}|0|0|{'m' if facing_bet else ''}",
-        ]
-        for delta in (0, -1, 1, -2, 2):
-            b = max(0, bucket + delta)
-            for cand in candidates:
-                parts = cand.split("|")
-                parts[2] = str(b)
-                k = "|".join(parts)
-                found = self.prefix_index.get(k) or self.strategies.get(k)
-                if found:
-                    return dict(found)
+        if self.version >= 3:
+            candidates = [
+                (tex, prior_agg, street_hist),
+                (tex, min(1, prior_agg), street_hist[-1:] if street_hist else ""),
+                (tex, 0, "m" if facing_bet else ""),
+                (0, 0, "m" if facing_bet else ""),
+            ]
+            for delta in (0, -1, 1, -2, 2):
+                b = max(0, min(15, bucket + delta))
+                for t_c, a_c, h_c in candidates:
+                    k = f"s{street}|r{role}|b{b}|t{t_c}|a{a_c}|h{h_c}"
+                    found = self.prefix_index.get(k) or self.strategies.get(k)
+                    if found:
+                        return dict(found)
+        else:
+            candidates_v2 = [
+                f"{street}|{role}|{bucket}|{tex}|{prior_agg}|{street_hist}",
+                f"{street}|{role}|{bucket}|{tex}|{min(1, prior_agg)}|{street_hist[-1:] if street_hist else ''}",
+                f"{street}|{role}|{bucket}|{tex}|0|{'m' if facing_bet else ''}",
+                f"{street}|{role}|{bucket}|0|0|{'m' if facing_bet else ''}",
+            ]
+            for delta in (0, -1, 1, -2, 2):
+                b = max(0, bucket + delta)
+                for cand in candidates_v2:
+                    parts = cand.split("|")
+                    parts[2] = str(b)
+                    k = "|".join(parts)
+                    found = self.prefix_index.get(k) or self.strategies.get(k)
+                    if found:
+                        return dict(found)
 
         if facing_bet:
             return {"f": 0.45, "c": 0.42, "m": 0.09, "l": 0.04}

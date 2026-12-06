@@ -9,6 +9,13 @@ from poker_engine.cards import canonical_hand_key
 from poker_engine.evaluator import evaluate_with_description
 from poker_engine.game import PokerTable
 
+from .cpp_bridge import (
+    cpp_estimate_equity,
+    cpp_fast_postflop_bucket,
+    cpp_preflop_bucket,
+    cpp_solve_postflop_subgame,
+    is_cpp_available,
+)
 from .equity import (
     analyze_board_texture,
     build_opponent_range,
@@ -20,6 +27,7 @@ from .hybrid_bot import _extract_street_context, _get_primary_opponent, _normali
 from .mccfr import BlueprintLookup, fast_postflop_bucket
 from .opponent_model import OpponentModel
 from .preflop_ranges import get_preflop_gto_probs, hand_preflop_bucket, hand_strength_percentile
+from .range_tracker import build_1326_range
 
 
 def _hand_tier_label(pct: float) -> str:
@@ -115,6 +123,8 @@ def _build_math_and_strategy_education(
     best_bot_act: str,
     headline_action: str,
     raise_size_bb: float = 2.5,
+    subgame_info: Optional[Dict[str, Any]] = None,
+    blueprint_iters: int = 0,
 ) -> Dict[str, Any]:
     """Build educational Pure Math EV, Sizing Options, GTO Strategy Factors, and Comparison."""
     pot = max(1, table.pot)
@@ -289,13 +299,29 @@ def _build_math_and_strategy_education(
         exp_badge = "Veri Toplanıyor"
         exp_desc = "Henüz az el oynandığı için rakip hakkında varsayılan dengeli GTO varsayımı kullanılıyor."
 
-    bot_strategy_factors = [
+    bp_label = f"{blueprint_iters:,}" if blueprint_iters > 0 else "600,000+"
+    bot_strategy_factors = []
+    if subgame_info is not None:
+        sg_p = subgame_info["probs"]
+        bot_strategy_factors.append(
+            {
+                "key": "cpp_subgame",
+                "title": "C++20 DCFR Canlı Subgame Solver",
+                "badge": f"Exploitability %{subgame_info['exploitability_pct']:.2f} Pot · {subgame_info['elapsed_ms']:.0f}ms",
+                "explanation": (
+                    f"Bu masa kartları ve {subgame_info['active_combos']} aktif kombinasyon için blocker'ları "
+                    f"(kart eksiltme) tam hesaplayarak canlı Nash Dengesi çözdü "
+                    f"(R %{sg_p['raise']*100:.0f} · C %{sg_p['call']*100:.0f} · F %{sg_p['fold']*100:.0f})."
+                ),
+            }
+        )
+    bot_strategy_factors.extend([
         {
             "key": "mccfr",
-            "title": "MCCFR+ GTO Dengesi",
+            "title": "C++ MCCFR+ GTO Blueprint",
             "badge": f"R %{mccfr_pcts['raise']:.0f} · C %{mccfr_pcts['call']:.0f} · F %{mccfr_pcts['fold']:.0f}",
             "explanation": (
-                "600.000+ el kendini eğitmiş blueprint, rakiplerin seni okuyamaması için güçlü ellerle blöfleri "
+                f"{bp_label} el kendini eğitmiş blueprint, rakiplerin seni okuyamaması için güçlü ellerle blöfleri "
                 "belirli yüzdelerle karıştırır (tek elde en yüksek EV yerine uzun vadede yenilmezlik hedefler)."
             ),
         },
@@ -320,7 +346,7 @@ def _build_math_and_strategy_education(
             "badge": exp_badge,
             "explanation": exp_desc,
         },
-    ]
+    ])
 
     # 4. Comparison: Pure Math EV vs Bot GTO Output
     aligned = best_math_key == best_bot_act
@@ -615,17 +641,39 @@ def get_live_coach_advice(
     _, _, hand_detail, _ = evaluate_with_description(seat.hole_cards + table.board)
     texture = analyze_board_texture(table.board)
     draws = detect_draws(seat.hole_cards, table.board)
-    equity = estimate_equity(
-        hero_cards=seat.hole_cards,
-        board=table.board,
-        num_opponents=num_opp,
-        opponent_range=opp_range,
-        iterations=420,
-        rng=random.Random(),
-    )
+    cpp_ok = is_cpp_available()
+
+    opp_range_1326 = None
+    hero_range_1326 = None
+    if cpp_ok and num_opp == 1 and active_opponents:
+        opp_range_1326 = build_1326_range(table, active_opponents[0].seat_idx, primary_opp, max_active_combos=360)
+        if len(table.board) in (4, 5):
+            hero_range_1326 = build_1326_range(table, hero_seat, None, max_active_combos=360)
+
+    if cpp_ok:
+        equity = cpp_estimate_equity(
+            hero_cards=seat.hole_cards,
+            board=table.board,
+            num_opponents=num_opp,
+            range_weights_1326=opp_range_1326,
+            iterations=650,
+            seed=random.randint(1, 2_000_000_000),
+        )
+    else:
+        equity = estimate_equity(
+            hero_cards=seat.hole_cards,
+            board=table.board,
+            num_opponents=num_opp,
+            opponent_range=opp_range,
+            iterations=420,
+            rng=random.Random(),
+        )
 
     street_idx = {"flop": 1, "turn": 2, "river": 3}.get(table.phase, 1)
-    bucket, tex_bucket = fast_postflop_bucket(seat.hole_cards, table.board)
+    if blueprint.version >= 3 and cpp_ok:
+        bucket, tex_bucket = cpp_fast_postflop_bucket(seat.hole_cards, table.board)
+    else:
+        bucket, tex_bucket = fast_postflop_bucket(seat.hole_cards, table.board)
     mccfr_raw = blueprint.query(street_idx, role, bucket, tex_bucket, prior_agg, street_hist, not legal.can_check)
     rec = _normalize_probs(
         {
@@ -634,6 +682,25 @@ def get_live_coach_advice(
             "raise": mccfr_raw.get("m", 0.0) + mccfr_raw.get("l", 0.0) + mccfr_raw.get("a", 0.0),
         }
     )
+
+    subgame_info = None
+    if cpp_ok and num_opp == 1 and len(table.board) in (4, 5) and hero_range_1326 and opp_range_1326:
+        is_river = len(table.board) == 5
+        min_r_add = max(table.big_blind, legal.min_raise_to - seat.street_bet) if (legal.can_bet or legal.can_raise) else table.big_blind
+        subgame_info = cpp_solve_postflop_subgame(
+            board=table.board,
+            hero_cards=seat.hole_cards,
+            hero_is_oop=not is_ip,
+            pot=float(table.pot),
+            eff_stack=float(eff_stack - seat.street_bet),
+            to_call=float(legal.call_amount),
+            hero_street_bet=int(seat.street_bet),
+            min_raise_add=int(min_r_add),
+            hero_range_1326=hero_range_1326,
+            opp_range_1326=opp_range_1326,
+            max_iters=150 if is_river else 80,
+            target_exploitability_pct=0.25 if is_river else 0.45,
+        )
 
     if legal.can_check:
         if equity >= 0.62:
@@ -650,7 +717,10 @@ def get_live_coach_advice(
         else:
             eq_probs = {"fold": 0.84, "call": 0.12, "raise": 0.04}
 
-    rec = _normalize_probs({k: 0.55 * eq_probs[k] + 0.45 * rec[k] for k in ("fold", "call", "raise")})
+    if subgame_info is not None:
+        rec = _normalize_probs(subgame_info["probs"])
+    else:
+        rec = _normalize_probs({k: 0.55 * eq_probs[k] + 0.45 * rec[k] for k in ("fold", "call", "raise")})
     if legal.can_check:
         rec["call"] += rec["fold"]
         rec["fold"] = 0.0
@@ -665,7 +735,9 @@ def get_live_coach_advice(
 
     suggested_bet = 0
     if legal.can_bet or legal.can_raise:
-        if legal.can_bet:
+        if subgame_info is not None and subgame_info["best_raise_to"] > 0:
+            raw_bet = int(subgame_info["best_raise_to"])
+        elif legal.can_bet:
             frac = 0.35 if texture["is_dry"] else 0.66
             raw_bet = int(round(table.pot * frac))
         else:
@@ -837,6 +909,8 @@ def get_live_coach_advice(
         mccfr_pcts=mccfr_pcts,
         best_bot_act=best_act,
         headline_action=headline_action,
+        subgame_info=subgame_info,
+        blueprint_iters=blueprint.total_iterations,
     )
 
     return {
