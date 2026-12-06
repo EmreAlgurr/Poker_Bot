@@ -159,6 +159,15 @@ export const api = {
 
   getStudyChart: (spotId: string) => request<StudyChartData>(`/api/study/chart/${spotId}`),
 
+  resolveStudyChart: (hero_pos: string, villain_pos: string | null, action_type: string) => {
+    const qs = new URLSearchParams({
+      hero_pos,
+      action_type,
+      ...(villain_pos ? { villain_pos } : {}),
+    });
+    return request<StudyChartData>(`/api/study/resolve-chart?${qs.toString()}`);
+  },
+
   getPreflopDrill: (spotId: string) => request<StudyDrillQuestion>(`/api/study/drill/preflop/${spotId}`),
 
   getModuleDrill: (moduleId: string) => request<StudyDrillQuestion>(`/api/study/drill/module/${moduleId}`),

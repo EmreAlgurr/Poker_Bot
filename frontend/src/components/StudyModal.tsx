@@ -105,6 +105,8 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
   const [pickRole, setPickRole] = useState<'hero' | 'villain'>('hero');
   const [startSpot, setStartSpot] = useState<StartSpot>('preflop');
   const [actionType, setActionType] = useState<string>('vs_open');
+  const [liveChart, setLiveChart] = useState<StudyChartData | null>(null);
+  const [showLiveChartInHand, setShowLiveChartInHand] = useState<boolean>(true);
 
   // Active Full-Hand Study state (Preflop -> Flop -> Turn -> River -> Showdown)
   const [handState, setHandState] = useState<StudyHandState | null>(null);
@@ -153,6 +155,41 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
       .then((d) => setChartData(d))
       .catch(() => {});
   }, [open, selectedSpotId]);
+
+  // Live 13x13 chart synced to Visual Table setup OR active Study hand spot
+  useEffect(() => {
+    if (!open) return;
+    if (handState) {
+      const sid = handState.spot_id;
+      if (sid && !sid.startsWith('study_') && !sid.startsWith('mod_') && !sid.startsWith('postflop_')) {
+        api
+          .getStudyChart(sid)
+          .then((d) => setLiveChart(d))
+          .catch(() => {
+            api
+              .resolveStudyChart(handState.hero_pos, handState.villain_positions[0] || null, 'vs_open')
+              .then((d) => setLiveChart(d))
+              .catch(() => {});
+          });
+      } else {
+        api
+          .resolveStudyChart(
+            handState.hero_pos,
+            handState.villain_positions[0] || null,
+            handState.villain_positions.length === 0 ? 'rfi' : 'vs_open'
+          )
+          .then((d) => setLiveChart(d))
+          .catch(() => {});
+      }
+      return;
+    }
+
+    const effAction = startSpot === 'preflop' ? actionType : actionType === '3bp' ? 'vs_3bet' : 'vs_open';
+    api
+      .resolveStudyChart(heroSeat, effAction === 'rfi' ? null : villainSeat, effAction)
+      .then((d) => setLiveChart(d))
+      .catch(() => {});
+  }, [open, heroSeat, villainSeat, startSpot, actionType, handState]);
 
   const saveModuleResult = useCallback((modId: string, isOk: boolean) => {
     setProgress((prev) => {
@@ -444,6 +481,72 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
     };
   })();
 
+  // Compute 2nd villain preview seat when 3-Way Multiway is selected on visual table
+  const secondVillainSeat: SeatPos | null = (() => {
+    if (playersMode !== '3way') return null;
+    const order: SeatPos[] = ['CO', 'BTN', 'SB', 'BB', 'HJ', 'UTG'];
+    return order.find((p) => p !== heroSeat && p !== villainSeat) || null;
+  })();
+
+  const renderCompactMatrix = (
+    chart: StudyChartData | null,
+    highlightHandKey?: string | null
+  ) => {
+    if (!chart) {
+      return (
+        <div className="rounded-xl bg-[#101216] border border-zinc-800 p-4 text-center text-zinc-500">
+          Tablo yükleniyor...
+        </div>
+      );
+    }
+    return (
+      <div className="rounded-xl bg-[#101216] border border-zinc-800 p-3 flex flex-col gap-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="font-semibold text-xs text-zinc-100 truncate">{chart.title}</div>
+            <div className="flex items-center gap-2.5 text-[10px] tabular-nums mt-0.5">
+              <span className="text-emerald-400">R %{chart.summary.raise_pct}</span>
+              {chart.can_call && <span className="text-blue-300">C %{chart.summary.call_pct}</span>}
+              <span className="text-zinc-500">F %{chart.summary.fold_pct}</span>
+            </div>
+          </div>
+          {highlightHandKey && chart.chart[highlightHandKey] && (
+            <span className="px-2 py-0.5 rounded bg-zinc-800 border border-zinc-600 text-[11px] font-bold text-white shrink-0">
+              {highlightHandKey}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-13 gap-[2px] select-none bg-[#0c0e12] p-1.5 rounded-lg border border-zinc-800">
+          {RANKS.map((_, r) =>
+            RANKS.map((__, c) => {
+              const key = cellKey(r, c);
+              const probs = chart.chart[key] || { raise: 0, call: 0, fold: 100 };
+              const isHi = highlightHandKey === key;
+              return (
+                <div
+                  key={key}
+                  title={`${key}: Raise %${probs.raise} · Call %${probs.call} · Fold %${probs.fold}`}
+                  style={cellBackground(probs)}
+                  className={`aspect-square rounded-[3px] flex items-center justify-center text-[8px] sm:text-[9px] font-medium border ${
+                    isHi
+                      ? 'border-white ring-1 ring-white text-white font-bold z-10 scale-110'
+                      : probs.fold < 100
+                      ? 'border-white/10 text-zinc-100'
+                      : 'border-zinc-800/60 text-zinc-600'
+                  }`}
+                >
+                  {key}
+                </div>
+              );
+            })
+          )}
+        </div>
+        <div className="text-[10px] text-zinc-500 leading-relaxed">{chart.tip_tr}</div>
+      </div>
+    );
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
       <div className="bg-[#121418] border border-zinc-800 rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
@@ -534,6 +637,31 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
           {/* ================= TAB 1: 18-MODULE CURRICULUM ================= */}
           {tab === 'curriculum' && (
             <div className="flex flex-col gap-5 max-w-3xl mx-auto">
+              {/* Prominent 2-Way / 3-Way Selector right at top of Curriculum */}
+              <div className="rounded-xl bg-[#181b20] border border-zinc-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-zinc-300 font-medium">Antrenman Masa Tipi:</span>
+                <div className="inline-flex bg-[#0e1014] border border-zinc-800 rounded-lg p-1 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setPlayersMode('2way')}
+                    className={`px-3 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
+                      playersMode === '2way' ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    1v1 (2-Way)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPlayersMode('3way')}
+                    className={`px-3 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
+                      playersMode === '3way' ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    Çoklu Pot (3-Way)
+                  </button>
+                </div>
+              </div>
+
               {sections.map((sec) => {
                 const mods = curriculum.filter((m) => m.section === sec);
                 if (mods.length === 0) return null;
@@ -607,106 +735,134 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
             </div>
           )}
 
-          {/* ================= TAB 2: VISUAL 6-MAX TABLE PICKER & ACTIVE DRILL ================= */}
+          {/* ================= TAB 2: VISUAL 6-MAX TABLE PICKER + LIVE 13x13 CHART ================= */}
           {tab === 'practice' && !activeDrillSource && (
-            <div className="flex flex-col items-center gap-6 py-2 max-w-2xl mx-auto">
-              {/* Role selector pills */}
-              <div className="flex items-center gap-2 text-[11px]">
-                <span className="text-zinc-500">Koltuk seçimi:</span>
-                <button
-                  type="button"
-                  onClick={() => setPickRole('hero')}
-                  className={`px-2.5 py-1 rounded-md border font-medium cursor-pointer transition ${
-                    pickRole === 'hero'
-                      ? 'bg-emerald-950/60 border-emerald-500/60 text-emerald-300'
-                      : 'bg-[#181b20] border-zinc-800 text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  HERO ({heroSeat})
-                </button>
-                {!(startSpot === 'preflop' && actionType === 'rfi') && (
+            <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-6 items-start">
+              <div className="flex flex-col items-center gap-5 py-1">
+                {/* Top prominent Role + 2-Way / 3-Way selector */}
+                <div className="flex flex-wrap items-center justify-center gap-2 text-[11px]">
                   <button
                     type="button"
-                    onClick={() => setPickRole('villain')}
+                    onClick={() => setPickRole('hero')}
                     className={`px-2.5 py-1 rounded-md border font-medium cursor-pointer transition ${
-                      pickRole === 'villain'
-                        ? 'bg-amber-950/60 border-amber-500/60 text-amber-300'
+                      pickRole === 'hero'
+                        ? 'bg-emerald-950/60 border-emerald-500/60 text-emerald-300'
                         : 'bg-[#181b20] border-zinc-800 text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
-                    RAKİP ({villainSeat || 'Seç'})
+                    HERO ({heroSeat})
                   </button>
-                )}
-              </div>
-
-              {/* Visual 6-Max Oval Table (GTO Wizard style) */}
-              <div className="relative w-full max-w-[460px] h-[220px] my-4 rounded-[110px] border-2 border-zinc-700/80 bg-[#15181e] flex items-center justify-center">
-                {/* Center 5 placeholder cards */}
-                <div className="flex items-center gap-1.5">
-                  {[0, 1, 2, 3, 4].map((i) => (
-                    <div
-                      key={i}
-                      className="w-9 h-13 rounded-md bg-[#1e222b] border border-zinc-700/80 flex items-center justify-center text-zinc-600 font-bold text-xs select-none"
-                    >
-                      {startSpot === 'flop' && i < 3
-                        ? 'F'
-                        : startSpot === 'turn' && i < 4
-                        ? i < 3
-                          ? 'F'
-                          : 'T'
-                        : startSpot === 'river'
-                        ? i < 3
-                          ? 'F'
-                          : i === 3
-                          ? 'T'
-                          : 'R'
-                        : '·'}
-                    </div>
-                  ))}
-                </div>
-
-                {/* 6 Interactive Seats */}
-                {SEAT_LAYOUT.map(({ pos, style, hasDealer }) => {
-                  const isHero = heroSeat === pos;
-                  const isVillain = !(startSpot === 'preflop' && actionType === 'rfi') && villainSeat === pos;
-                  return (
+                  {!(startSpot === 'preflop' && actionType === 'rfi' && playersMode === '2way') && (
                     <button
-                      key={pos}
                       type="button"
-                      onClick={() => handleSeatClick(pos)}
-                      style={style}
-                      className={`absolute w-14 h-14 rounded-full flex items-center justify-center text-xs font-bold transition cursor-pointer border-2 ${
-                        isHero
-                          ? 'bg-[#172822] border-emerald-400 text-white shadow-lg'
-                          : isVillain
-                          ? 'bg-[#282017] border-amber-400 text-amber-200'
-                          : 'bg-[#181b20] border-zinc-700 text-zinc-300 hover:border-zinc-500 hover:text-white'
+                      onClick={() => setPickRole('villain')}
+                      className={`px-2.5 py-1 rounded-md border font-medium cursor-pointer transition ${
+                        pickRole === 'villain'
+                          ? 'bg-amber-950/60 border-amber-500/60 text-amber-300'
+                          : 'bg-[#181b20] border-zinc-800 text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      {isHero && (
-                        <span className="absolute -top-2.5 px-1.5 py-0.5 rounded bg-emerald-500 text-zinc-950 text-[9px] font-black tracking-wide">
-                          HERO
-                        </span>
-                      )}
-                      {isVillain && !isHero && (
-                        <span className="absolute -top-2.5 px-1.5 py-0.5 rounded bg-amber-400 text-zinc-950 text-[9px] font-black tracking-wide">
-                          RAKİP
-                        </span>
-                      )}
-                      {hasDealer && (
-                        <span className="absolute -left-2 bottom-0 w-4 h-4 rounded-full bg-zinc-200 text-zinc-950 text-[9px] font-black flex items-center justify-center">
-                          D
-                        </span>
-                      )}
-                      {pos}
+                      RAKİP ({villainSeat || 'Seç'})
                     </button>
-                  );
-                })}
-              </div>
+                  )}
+                  <span className="text-zinc-700">|</span>
+                  <div className="inline-flex bg-[#0e1014] border border-zinc-800 rounded-md p-0.5 gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setPlayersMode('2way')}
+                      className={`px-2.5 py-1 rounded text-[11px] font-semibold transition cursor-pointer ${
+                        playersMode === '2way' ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      1v1 (2-Way)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPlayersMode('3way')}
+                      className={`px-2.5 py-1 rounded text-[11px] font-semibold transition cursor-pointer ${
+                        playersMode === '3way' ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      Çoklu Pot (3-Way)
+                    </button>
+                  </div>
+                </div>
 
-              {/* Starting Spot + Players Mode (2-Way vs 3-Way) */}
-              <div className="flex flex-wrap items-center justify-center gap-5 w-full">
-                <div className="flex flex-col items-center gap-1.5">
+                {/* Visual 6-Max Oval Table (GTO Wizard style) */}
+                <div className="relative w-full max-w-[440px] h-[210px] my-4 rounded-[105px] border-2 border-zinc-700/80 bg-[#15181e] flex items-center justify-center">
+                  {/* Center 5 placeholder cards */}
+                  <div className="flex items-center gap-1.5">
+                    {[0, 1, 2, 3, 4].map((i) => (
+                      <div
+                        key={i}
+                        className="w-9 h-13 rounded-md bg-[#1e222b] border border-zinc-700/80 flex items-center justify-center text-zinc-600 font-bold text-xs select-none"
+                      >
+                        {startSpot === 'flop' && i < 3
+                          ? 'F'
+                          : startSpot === 'turn' && i < 4
+                          ? i < 3
+                            ? 'F'
+                            : 'T'
+                          : startSpot === 'river'
+                          ? i < 3
+                            ? 'F'
+                            : i === 3
+                            ? 'T'
+                            : 'R'
+                          : '·'}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* 6 Interactive Seats */}
+                  {SEAT_LAYOUT.map(({ pos, style, hasDealer }) => {
+                    const isHero = heroSeat === pos;
+                    const showVillains = !(startSpot === 'preflop' && actionType === 'rfi' && playersMode === '2way');
+                    const isVillain1 = showVillains && villainSeat === pos;
+                    const isVillain2 = showVillains && secondVillainSeat === pos;
+                    const isVillain = isVillain1 || isVillain2;
+                    return (
+                      <button
+                        key={pos}
+                        type="button"
+                        onClick={() => handleSeatClick(pos)}
+                        style={style}
+                        className={`absolute w-14 h-14 rounded-full flex items-center justify-center text-xs font-bold transition cursor-pointer border-2 ${
+                          isHero
+                            ? 'bg-[#172822] border-emerald-400 text-white shadow-lg'
+                            : isVillain
+                            ? 'bg-[#282017] border-amber-400 text-amber-200'
+                            : 'bg-[#181b20] border-zinc-700 text-zinc-300 hover:border-zinc-500 hover:text-white'
+                        }`}
+                      >
+                        {isHero && (
+                          <span className="absolute -top-2.5 px-1.5 py-0.5 rounded bg-emerald-500 text-zinc-950 text-[9px] font-black tracking-wide">
+                            HERO
+                          </span>
+                        )}
+                        {isVillain1 && !isHero && (
+                          <span className="absolute -top-2.5 px-1.5 py-0.5 rounded bg-amber-400 text-zinc-950 text-[9px] font-black tracking-wide">
+                            {playersMode === '3way' ? 'RAKİP 1' : 'RAKİP'}
+                          </span>
+                        )}
+                        {isVillain2 && !isHero && (
+                          <span className="absolute -top-2.5 px-1.5 py-0.5 rounded bg-amber-400/90 text-zinc-950 text-[9px] font-black tracking-wide">
+                            RAKİP 2
+                          </span>
+                        )}
+                        {hasDealer && (
+                          <span className="absolute -left-2 bottom-0 w-4 h-4 rounded-full bg-zinc-200 text-zinc-950 text-[9px] font-black flex items-center justify-center">
+                            D
+                          </span>
+                        )}
+                        {pos}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Starting Spot Selector */}
+                <div className="flex flex-col items-center gap-1.5 w-full">
                   <div className="text-[11px] font-medium text-zinc-400">Başlangıç Noktası</div>
                   <div className="inline-flex bg-[#0e1014] border border-zinc-800 rounded-lg p-1 gap-1">
                     {(
@@ -740,103 +896,83 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
                   </div>
                 </div>
 
-                <div className="flex flex-col items-center gap-1.5">
-                  <div className="text-[11px] font-medium text-zinc-400">Rakip Sayısı</div>
-                  <div className="inline-flex bg-[#0e1014] border border-zinc-800 rounded-lg p-1 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setPlayersMode('2way')}
-                      className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
-                        playersMode === '2way'
-                          ? 'bg-zinc-200 text-zinc-950'
-                          : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      1v1 (2-Way)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPlayersMode('3way')}
-                      className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
-                        playersMode === '3way'
-                          ? 'bg-zinc-200 text-zinc-950'
-                          : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      Çoklu Pot (3-Way)
-                    </button>
+                {/* Action / Pot Type Selector */}
+                <div className="flex flex-col items-center gap-1.5 w-full">
+                  <div className="text-[11px] font-medium text-zinc-400">
+                    {startSpot === 'preflop' ? 'Preflop Aksiyonu' : 'Pot Tipi'}
                   </div>
+                  {startSpot === 'preflop' ? (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full max-w-md">
+                      {(
+                        [
+                          { k: 'rfi', l: 'RFI (Açılış)' },
+                          { k: 'vs_open', l: 'vs Open' },
+                          { k: 'vs_3bet', l: 'vs 3-Bet' },
+                          { k: 'vs_4bet', l: 'vs 4-Bet' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.k}
+                          type="button"
+                          onClick={() => setActionType(opt.k)}
+                          className={`py-2 px-3 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                            actionType === opt.k
+                              ? 'bg-[#22262f] border-zinc-300 text-white'
+                              : 'bg-[#181b20] border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          {opt.l}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2 w-full max-w-sm">
+                      {(
+                        [
+                          { k: 'srp', l: 'SRP (Single Raised Pot)' },
+                          { k: '3bp', l: '3BP (3-Bet Pot)' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.k}
+                          type="button"
+                          onClick={() => setActionType(opt.k)}
+                          className={`py-2 px-3 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                            actionType === opt.k
+                              ? 'bg-[#22262f] border-zinc-300 text-white'
+                              : 'bg-[#181b20] border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          {opt.l}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
+
+                <button
+                  type="button"
+                  onClick={startVisualDrill}
+                  className="px-7 py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-sm flex items-center gap-2 cursor-pointer transition"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  Tam El Antrenmanını Başlat
+                </button>
               </div>
 
-              {/* Action / Pot Type Selector */}
-              <div className="flex flex-col items-center gap-2 w-full">
-                <div className="text-[11px] font-medium text-zinc-400">
-                  {startSpot === 'preflop' ? 'Preflop Aksiyonu' : 'Pot Tipi'}
+              {/* Right Column: LIVE 13x13 GTO Chart morphing as you click seats & scenarios! */}
+              <div className="flex flex-col gap-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 px-1">
+                  Seçili Konumun Canlı GTO Tablosu
                 </div>
-                {startSpot === 'preflop' ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full max-w-md">
-                    {(
-                      [
-                        { k: 'rfi', l: 'RFI (Açılış)' },
-                        { k: 'vs_open', l: 'vs Open' },
-                        { k: 'vs_3bet', l: 'vs 3-Bet' },
-                        { k: 'vs_4bet', l: 'vs 4-Bet' },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.k}
-                        type="button"
-                        onClick={() => setActionType(opt.k)}
-                        className={`py-2 px-3 rounded-lg border text-xs font-semibold transition cursor-pointer ${
-                          actionType === opt.k
-                            ? 'bg-[#22262f] border-zinc-300 text-white'
-                            : 'bg-[#181b20] border-zinc-800 text-zinc-400 hover:text-zinc-200'
-                        }`}
-                      >
-                        {opt.l}
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 gap-2 w-full max-w-sm">
-                    {(
-                      [
-                        { k: 'srp', l: 'SRP (Single Raised Pot)' },
-                        { k: '3bp', l: '3BP (3-Bet Pot)' },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.k}
-                        type="button"
-                        onClick={() => setActionType(opt.k)}
-                        className={`py-2 px-3 rounded-lg border text-xs font-semibold transition cursor-pointer ${
-                          actionType === opt.k
-                            ? 'bg-[#22262f] border-zinc-300 text-white'
-                            : 'bg-[#181b20] border-zinc-800 text-zinc-400 hover:text-zinc-200'
-                        }`}
-                      >
-                        {opt.l}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                {renderCompactMatrix(liveChart)}
               </div>
-
-              <button
-                type="button"
-                onClick={startVisualDrill}
-                className="px-7 py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-sm flex items-center gap-2 cursor-pointer transition"
-              >
-                <Play className="w-4 h-4 fill-current" />
-                Antrenmanı Başlat
-              </button>
             </div>
           )}
 
-          {/* ================= TAB 2B: FULL-HAND LIVE STUDY TABLE (Preflop -> River -> Showdown) ================= */}
+          {/* ================= TAB 2B: FULL-HAND LIVE STUDY TABLE + SIDE 13x13 CHART ================= */}
           {tab === 'practice' && activeDrillSource && activeDrillSource.kind !== 'review' && (
-            <div className="flex flex-col gap-4 max-w-2xl mx-auto">
+            <div className="flex flex-col gap-4">
               {/* Top Bar */}
               <div className="rounded-xl bg-[#181b20] border border-zinc-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
@@ -859,6 +995,17 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
                   )}
                 </div>
                 <div className="flex items-center gap-3 text-xs tabular-nums">
+                  <button
+                    type="button"
+                    onClick={() => setShowLiveChartInHand((v) => !v)}
+                    className={`px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition ${
+                      showLiveChartInHand
+                        ? 'bg-zinc-200 border-zinc-200 text-zinc-950'
+                        : 'bg-[#101216] border-zinc-700 text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    {showLiveChartInHand ? 'Tabloyu Gizle' : 'Konum Tablosu'}
+                  </button>
                   <span className="text-zinc-400">
                     Doğruluk: <strong className="text-zinc-100">%{accuracyPct}</strong> ({sessionStats.correct}/
                     {sessionStats.total})
@@ -869,6 +1016,11 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
                 </div>
               </div>
 
+              <div
+                className={`grid grid-cols-1 gap-4 items-start ${
+                  showLiveChartInHand ? 'lg:grid-cols-[1fr_320px]' : ''
+                }`}
+              >
               {/* Live 6-Max Full-Hand Oval Table */}
               <div className="rounded-2xl bg-[#101216] border border-zinc-800 p-5 flex flex-col items-center gap-5">
                 {loadingDrill || !handState ? (
@@ -1079,6 +1231,19 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
                     )}
                   </>
                 )}
+              </div>
+
+              {/* Side Compact 13x13 GTO Matrix during active hand */}
+              {showLiveChartInHand && (
+                <div className="flex flex-col gap-2">
+                  {renderCompactMatrix(
+                    liveChart,
+                    handState && handState.street_grades.length > 0
+                      ? handState.street_grades[0].hand_label
+                      : null
+                  )}
+                </div>
+              )}
               </div>
             </div>
           )}

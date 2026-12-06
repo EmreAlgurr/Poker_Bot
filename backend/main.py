@@ -797,6 +797,19 @@ def study_get_chart(spot_id: str) -> Dict[str, Any]:
     return chart
 
 
+@app.get("/api/study/resolve-chart")
+def study_resolve_chart(
+    hero_pos: str = "BB",
+    villain_pos: Optional[str] = "BTN",
+    action_type: str = "vs_open",
+) -> Dict[str, Any]:
+    spot_id = resolve_visual_preflop_spot(hero_pos, villain_pos, action_type)
+    chart = get_study_chart(spot_id)
+    if chart is None:
+        raise HTTPException(status_code=404, detail="GTO tablosu bulunamadı")
+    return chart
+
+
 @app.get("/api/study/drill/preflop/{spot_id}")
 def study_drill_preflop(spot_id: str) -> Dict[str, Any]:
     drill = generate_preflop_drill(spot_id)
