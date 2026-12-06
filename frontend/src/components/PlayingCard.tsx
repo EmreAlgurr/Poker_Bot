@@ -36,15 +36,15 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
   if (faceDown || !card) {
     return (
       <div
-        className={`${sizeCls} animate-deal relative select-none border border-slate-500/50 bg-gradient-to-br from-emerald-900 via-slate-900 to-emerald-950 shadow-lg flex items-center justify-center overflow-hidden ${
+        className={`${sizeCls} animate-deal relative select-none border border-zinc-700 bg-[#1a1e26] shadow flex items-center justify-center overflow-hidden ${
           dimmed ? 'opacity-45' : ''
         }`}
       >
         <div
-          className="w-[82%] h-[84%] rounded-sm border border-emerald-400/30 opacity-80"
+          className="w-[82%] h-[84%] rounded-sm border border-zinc-600/50"
           style={{
             backgroundImage:
-              'repeating-linear-gradient(45deg, rgba(16,185,129,0.16) 0px, rgba(16,185,129,0.16) 2px, transparent 2px, transparent 6px)',
+              'repeating-linear-gradient(45deg, rgba(255,255,255,0.04) 0px, rgba(255,255,255,0.04) 2px, transparent 2px, transparent 6px)',
           }}
         />
       </div>

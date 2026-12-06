@@ -15,7 +15,6 @@ import type {
   CoachAdvice,
   GameResponse,
   GameState,
-  HandAnalysis,
   HudStat,
   PlaybackSpeed,
   StreetPhase,
@@ -57,7 +56,6 @@ export const PokerTable: React.FC<PokerTableProps> = ({
   const [gameId] = useState(initialData.game_id);
   const [gameState, setGameState] = useState<GameState>(initialData.state);
   const [hudStats, setHudStats] = useState<Record<number, HudStat>>(initialData.hud_stats);
-  const [handAnalysis, setHandAnalysis] = useState<HandAnalysis | null>(initialData.hand_analysis);
 
   const [speed, setSpeed] = useState<PlaybackSpeed>('normal');
   const [showCoach, setShowCoach] = useState(true);
@@ -71,7 +69,6 @@ export const PokerTable: React.FC<PokerTableProps> = ({
   const [busyApi, setBusyApi] = useState(false);
   const [eventBanner, setEventBanner] = useState<string>('');
   const [latestActorSeat, setLatestActorSeat] = useState<number | null>(null);
-  const [actionLog, setActionLog] = useState<ActionEvent[]>([]);
   const [errorMsg, setErrorMsg] = useState<string>('');
 
   const playbackAbortRef = useRef(0);
@@ -95,7 +92,6 @@ export const PokerTable: React.FC<PokerTableProps> = ({
     const res = latestResponseRef.current;
     setGameState(res.state);
     setHudStats(res.hud_stats);
-    setHandAnalysis(res.hand_analysis);
     setIsPlaying(false);
   }, []);
 
@@ -104,16 +100,10 @@ export const PokerTable: React.FC<PokerTableProps> = ({
       latestResponseRef.current = res;
       const token = ++playbackAbortRef.current;
       const evs = res.events || [];
-      setActionLog((prev) => {
-        const hasNewHand = evs.some((e) => e.kind === 'new_hand');
-        const base = hasNewHand ? [] : prev;
-        return [...base, ...evs];
-      });
 
       if (currentSpeed === 'instant' || evs.length <= 1) {
         setGameState(res.state);
         setHudStats(res.hud_stats);
-        setHandAnalysis(res.hand_analysis);
         setIsPlaying(false);
         const lastAction = [...evs].reverse().find((e) => e.kind === 'action' || e.kind === 'pot_award');
         if (lastAction) {
@@ -221,7 +211,6 @@ export const PokerTable: React.FC<PokerTableProps> = ({
       if (playbackAbortRef.current !== token) return;
       setGameState(res.state);
       setHudStats(res.hud_stats);
-      setHandAnalysis(res.hand_analysis);
       setIsPlaying(false);
     },
     []
@@ -329,38 +318,36 @@ export const PokerTable: React.FC<PokerTableProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-[#0c0e12] text-zinc-100 flex flex-col">
       {/* Minimal Clean Top Bar */}
-      <header className="px-4 py-2.5 bg-slate-900/95 border-b border-slate-800/90 flex flex-wrap items-center justify-between gap-3 relative z-30">
+      <header className="px-4 py-2.5 bg-[#121418] border-b border-zinc-800/90 flex flex-wrap items-center justify-between gap-3 relative z-30">
         <div className="flex items-center gap-3 flex-wrap">
           <button
             type="button"
             onClick={onBackToLobby}
-            className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-1.5 rounded-lg bg-[#1a1d24] hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 flex items-center gap-1.5 cursor-pointer transition"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Lobi
           </button>
 
           <div className="text-xs flex items-center gap-2">
-            <span className="font-bold text-white">El #{gameState.hand_number}</span>
-            <span className="text-slate-600">·</span>
-            <span className="text-slate-400">
+            <span className="font-semibold text-zinc-100">El #{gameState.hand_number}</span>
+            <span className="text-zinc-600">·</span>
+            <span className="text-zinc-400">
               Blind {gameState.small_blind}/{gameState.big_blind}
             </span>
           </div>
 
           {/* Street Progress Pill */}
-          <div className="hidden sm:flex items-center bg-slate-950 border border-slate-800 rounded-xl p-0.5 text-[11px]">
+          <div className="hidden sm:flex items-center bg-[#0c0e12] border border-zinc-800 rounded-lg p-0.5 text-[11px]">
             {STREETS.map((st) => {
               const active = gameState.phase === st.key;
               return (
                 <span
                   key={st.key}
-                  className={`px-2.5 py-1 rounded-lg font-semibold transition ${
-                    active
-                      ? 'bg-emerald-500/20 text-emerald-300'
-                      : 'text-slate-500'
+                  className={`px-2.5 py-1 rounded-md font-medium transition ${
+                    active ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-500'
                   }`}
                 >
                   {st.label}
@@ -374,23 +361,23 @@ export const PokerTable: React.FC<PokerTableProps> = ({
           <button
             type="button"
             onClick={onOpenHistory}
-            className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-1.5 rounded-lg bg-[#1a1d24] hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 flex items-center gap-1.5 cursor-pointer transition"
           >
-            <History className="w-3.5 h-3.5 text-amber-400" />
+            <History className="w-3.5 h-3.5 text-zinc-400" />
             Geçmiş
           </button>
 
           <button
             type="button"
             onClick={() => setShowCoach((v) => !v)}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 border cursor-pointer transition ${
               showCoach
-                ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
-                : 'bg-slate-800 border-slate-700 text-slate-300'
+                ? 'bg-zinc-200 border-zinc-200 text-zinc-950'
+                : 'bg-[#1a1d24] border-zinc-800 text-zinc-300 hover:bg-zinc-800'
             }`}
           >
             <Compass className="w-3.5 h-3.5" />
-            Koç & Akış
+            Koç
           </button>
 
           {/* Settings Popover */}
@@ -398,10 +385,10 @@ export const PokerTable: React.FC<PokerTableProps> = ({
             <button
               type="button"
               onClick={() => setSettingsOpen((o) => !o)}
-              className={`p-2 rounded-xl border cursor-pointer transition ${
+              className={`p-2 rounded-lg border cursor-pointer transition ${
                 settingsOpen
-                  ? 'bg-slate-700 border-slate-600 text-white'
-                  : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+                  ? 'bg-zinc-800 border-zinc-700 text-white'
+                  : 'bg-[#1a1d24] hover:bg-zinc-800 border-zinc-800 text-zinc-300'
               }`}
               title="Masa Ayarları"
             >
@@ -409,10 +396,10 @@ export const PokerTable: React.FC<PokerTableProps> = ({
             </button>
 
             {settingsOpen && (
-              <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-3.5 flex flex-col gap-3 z-50 text-xs">
+              <div className="absolute right-0 mt-2 w-64 rounded-xl bg-[#14161a] border border-zinc-800 shadow-2xl p-3.5 flex flex-col gap-3 z-50 text-xs">
                 <div>
-                  <div className="text-[11px] font-bold text-slate-400 mb-1.5">Hamle Animasyon Hızı</div>
-                  <div className="grid grid-cols-4 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                  <div className="text-[11px] font-medium text-zinc-400 mb-1.5">Hamle Animasyon Hızı</div>
+                  <div className="grid grid-cols-4 gap-1 bg-[#0c0e12] p-1 rounded-lg border border-zinc-800">
                     {(
                       [
                         { k: 'slow', l: 'Yavaş' },
@@ -425,8 +412,8 @@ export const PokerTable: React.FC<PokerTableProps> = ({
                         key={opt.k}
                         type="button"
                         onClick={() => setSpeed(opt.k)}
-                        className={`py-1 rounded-lg font-semibold cursor-pointer ${
-                          speed === opt.k ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                        className={`py-1 rounded-md font-medium cursor-pointer ${
+                          speed === opt.k ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-400 hover:text-white'
                         }`}
                       >
                         {opt.l}
@@ -436,25 +423,25 @@ export const PokerTable: React.FC<PokerTableProps> = ({
                 </div>
 
                 <label className="flex items-center justify-between cursor-pointer py-1">
-                  <span className="text-slate-200 font-medium">Koltuklarda HUD (VPIP/PFR)</span>
+                  <span className="text-zinc-200 font-medium">Koltuklarda HUD (VPIP/PFR)</span>
                   <input
                     type="checkbox"
                     checked={showHud}
                     onChange={() => setShowHud((v) => !v)}
-                    className="accent-emerald-500 w-4 h-4 cursor-pointer"
+                    className="accent-zinc-200 w-4 h-4 cursor-pointer"
                   />
                 </label>
 
                 <button
                   type="button"
                   onClick={onToggleFourColor}
-                  className="flex items-center justify-between py-1 text-slate-200 hover:text-white cursor-pointer"
+                  className="flex items-center justify-between py-1 text-zinc-200 hover:text-white cursor-pointer"
                 >
                   <span className="flex items-center gap-2 font-medium">
-                    <Palette className="w-3.5 h-3.5 text-sky-400" />
+                    <Palette className="w-3.5 h-3.5 text-zinc-400" />
                     4-Renkli Deste
                   </span>
-                  <span className={fourColor ? 'text-emerald-400 font-bold' : 'text-slate-500'}>
+                  <span className={fourColor ? 'text-zinc-100 font-semibold' : 'text-zinc-500'}>
                     {fourColor ? 'Açık' : 'Kapalı'}
                   </span>
                 </button>
@@ -462,17 +449,17 @@ export const PokerTable: React.FC<PokerTableProps> = ({
                 <button
                   type="button"
                   onClick={onToggleSound}
-                  className="flex items-center justify-between py-1 text-slate-200 hover:text-white cursor-pointer"
+                  className="flex items-center justify-between py-1 text-zinc-200 hover:text-white cursor-pointer"
                 >
                   <span className="flex items-center gap-2 font-medium">
                     {soundOn ? (
-                      <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+                      <Volume2 className="w-3.5 h-3.5 text-zinc-300" />
                     ) : (
-                      <VolumeX className="w-3.5 h-3.5 text-slate-500" />
+                      <VolumeX className="w-3.5 h-3.5 text-zinc-500" />
                     )}
                     Ses Efektleri
                   </span>
-                  <span className={soundOn ? 'text-emerald-400 font-bold' : 'text-slate-500'}>
+                  <span className={soundOn ? 'text-zinc-100 font-semibold' : 'text-zinc-500'}>
                     {soundOn ? 'Açık' : 'Kapalı'}
                   </span>
                 </button>
@@ -483,10 +470,10 @@ export const PokerTable: React.FC<PokerTableProps> = ({
                     setSettingsOpen(false);
                     onOpenGtoLab();
                   }}
-                  className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="w-full py-2 rounded-lg bg-[#1c2028] hover:bg-zinc-800 border border-zinc-700 text-zinc-100 font-medium flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Cpu className="w-3.5 h-3.5" />
-                  GTO Lab (MCCFR Eğitimi)
+                  GTO Lab (Eğitim &amp; Elo)
                 </button>
               </div>
             )}
@@ -498,7 +485,7 @@ export const PokerTable: React.FC<PokerTableProps> = ({
       <main className="flex-1 p-3 md:p-5 flex flex-col lg:flex-row gap-4 items-stretch justify-center max-w-[1440px] w-full mx-auto">
         {/* Table Column */}
         <div className="flex-1 flex flex-col justify-between gap-3 min-w-0">
-          <div className="relative flex-1 rounded-[36px] bg-gradient-to-b from-slate-900/90 to-slate-950 border border-slate-800/90 p-4 md:p-6 flex flex-col justify-between shadow-2xl min-h-[540px]">
+          <div className="relative flex-1 rounded-2xl bg-[#111317] border border-zinc-800/90 p-4 md:p-6 flex flex-col justify-between min-h-[540px]">
             {/* Top Seats */}
             {isHeadsUp ? (
               <div className="flex justify-center z-10">{renderSeat(1)}</div>
@@ -514,15 +501,15 @@ export const PokerTable: React.FC<PokerTableProps> = ({
             <div className="my-2 flex items-center justify-between gap-3 z-10">
               {!isHeadsUp && <div className="hidden sm:flex">{renderSeat(1, true)}</div>}
 
-              {/* Felt Oval Center */}
-              <div className="flex-1 mx-auto max-w-2xl rounded-[100px] bg-[radial-gradient(ellipse_at_center,_#0f5132_0%,_#063722_72%,_#032215_100%)] border-[8px] border-amber-950/90 ring-1 ring-amber-500/25 shadow-[inset_0_0_50px_rgba(0,0,0,0.65)] py-6 px-5 flex flex-col items-center justify-center gap-3">
+              {/* Matte Professional Felt Oval */}
+              <div className="flex-1 mx-auto max-w-2xl rounded-[96px] bg-[radial-gradient(ellipse_at_center,_#163829_0%,_#102a1f_75%,_#0b1e16_100%)] border-[6px] border-[#1f232b] ring-1 ring-white/5 shadow-[inset_0_0_40px_rgba(0,0,0,0.45)] py-6 px-5 flex flex-col items-center justify-center gap-3">
                 {/* Pot + Call Prompt */}
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  <div className="px-4 py-1 rounded-full bg-slate-950/85 border border-amber-400/50 text-amber-300 text-sm font-black tabular-nums shadow">
-                    POT: {gameState.pot.toLocaleString('tr-TR')}
+                  <div className="px-3.5 py-1 rounded-full bg-[#0c0e12]/85 border border-zinc-700/80 text-zinc-100 text-xs font-semibold tabular-nums">
+                    Pot: {gameState.pot.toLocaleString('tr-TR')}
                   </div>
                   {callToHero > 0 && (
-                    <div className="px-3 py-1 rounded-full bg-sky-950/90 border border-sky-400/50 text-sky-200 text-xs font-bold tabular-nums">
+                    <div className="px-3 py-1 rounded-full bg-[#0c0e12]/85 border border-zinc-700/80 text-zinc-300 text-xs font-medium tabular-nums">
                       Görmek için: {callToHero}
                     </div>
                   )}
@@ -531,7 +518,7 @@ export const PokerTable: React.FC<PokerTableProps> = ({
                     gameState.pots.map((p, i) => (
                       <span
                         key={i}
-                        className="px-2.5 py-0.5 rounded-full bg-slate-900/85 border border-slate-700 text-[11px] text-slate-300"
+                        className="px-2.5 py-0.5 rounded-full bg-[#0c0e12]/80 border border-zinc-800 text-[11px] text-zinc-300"
                       >
                         {p.label}: {p.amount}
                       </span>
@@ -547,14 +534,14 @@ export const PokerTable: React.FC<PokerTableProps> = ({
                     ) : (
                       <div
                         key={idx}
-                        className="w-14 h-20 rounded-lg border border-emerald-300/15 bg-emerald-950/35"
+                        className="w-14 h-20 rounded-lg border border-white/10 bg-black/20"
                       />
                     );
                   })}
                 </div>
 
                 {/* Crisp Live Action Callout */}
-                <div className="px-4 py-1.5 rounded-full bg-slate-950/70 border border-emerald-500/25 text-xs font-semibold text-white text-center shadow-sm">
+                <div className="px-3.5 py-1 rounded-full bg-[#0c0e12]/75 border border-white/10 text-[11px] font-medium text-zinc-200 text-center">
                   {eventBanner || `Aşama: ${gameState.phase.toUpperCase()}`}
                 </div>
               </div>
@@ -575,7 +562,7 @@ export const PokerTable: React.FC<PokerTableProps> = ({
           </div>
 
           {errorMsg && (
-            <div className="px-4 py-2 rounded-xl bg-rose-950/80 border border-rose-500/50 text-rose-200 text-xs text-center">
+            <div className="px-4 py-2 rounded-lg bg-rose-950/70 border border-rose-800/60 text-rose-200 text-xs text-center">
               {errorMsg}
             </div>
           )}
@@ -598,14 +585,12 @@ export const PokerTable: React.FC<PokerTableProps> = ({
           />
         </div>
 
-        {/* Right Sidebar: Koç | Sohbet | Akış | Analiz */}
+        {/* Right Sidebar: Koç | Sohbet */}
         {showCoach && (
           <CoachPanel
             gameId={gameId}
             handNumber={gameState.hand_number}
             advice={coachAdvice}
-            analysis={handAnalysis}
-            actionLog={actionLog}
             loadingAdvice={loadingCoach}
             phase={gameState.phase}
           />

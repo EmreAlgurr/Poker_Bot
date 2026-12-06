@@ -22,14 +22,14 @@ const PROFILE_LABELS: Record<string, string> = {
 };
 
 const ACTION_BADGE_STYLE: Record<string, string> = {
-  fold: 'bg-slate-800 text-slate-300 border-slate-600',
-  check: 'bg-sky-950/90 text-sky-200 border-sky-500/50',
-  call: 'bg-sky-600 text-white border-sky-400',
-  bet: 'bg-amber-600 text-white border-amber-400',
-  raise: 'bg-orange-600 text-white border-orange-400',
-  all_in: 'bg-rose-600 text-white border-rose-400 font-bold',
-  sb: 'bg-slate-800/90 text-slate-300 border-slate-600',
-  bb: 'bg-slate-800/90 text-slate-300 border-slate-600',
+  fold: 'bg-zinc-900 text-zinc-400 border-zinc-800',
+  check: 'bg-zinc-800 text-zinc-200 border-zinc-700',
+  call: 'bg-blue-950/80 text-blue-200 border-blue-800/70',
+  bet: 'bg-emerald-950/80 text-emerald-200 border-emerald-800/70',
+  raise: 'bg-amber-950/80 text-amber-200 border-amber-800/70',
+  all_in: 'bg-rose-950/90 text-rose-200 border-rose-700 font-semibold',
+  sb: 'bg-zinc-900 text-zinc-400 border-zinc-800',
+  bb: 'bg-zinc-900 text-zinc-400 border-zinc-800',
 };
 
 function formatActionLabel(action: string, amount: number): string {
@@ -97,21 +97,21 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
 
       {/* Clean Seat Card */}
       <div
-        className={`relative min-w-[144px] max-w-[180px] rounded-2xl px-3 py-2 border backdrop-blur-md transition-all ${
+        className={`relative min-w-[144px] max-w-[180px] rounded-xl px-3 py-2 border transition-all ${
           isWinner
-            ? 'bg-amber-950/90 border-amber-400 shadow-lg shadow-amber-500/20'
+            ? 'bg-[#1d1c16] border-amber-500/60'
             : seat.is_turn
-            ? 'bg-slate-900 border-emerald-400 animate-turn-glow'
+            ? 'bg-[#1a1d24] border-zinc-300 animate-turn-glow'
             : isLatestActor
-            ? 'bg-slate-900 border-sky-400/70 shadow-lg shadow-sky-500/10'
-            : 'bg-slate-900/90 border-slate-800 shadow-md'
+            ? 'bg-[#181b21] border-zinc-600'
+            : 'bg-[#14161a] border-zinc-800'
         }`}
       >
         {/* Dealer Puck */}
         {seat.is_dealer && (
           <span
             title="Dealer (BTN)"
-            className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-amber-400 text-slate-950 font-black text-[11px] flex items-center justify-center shadow border border-amber-200"
+            className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-zinc-200 text-zinc-950 font-bold text-[10px] flex items-center justify-center border border-zinc-400"
           >
             D
           </span>
@@ -119,9 +119,9 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
 
         {/* Row 1: Name + Position */}
         <div className="flex items-center justify-between gap-1.5">
-          <span className="font-semibold text-xs text-white truncate">{seat.name}</span>
+          <span className="font-medium text-xs text-zinc-100 truncate">{seat.name}</span>
           {seat.position && (
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-semibold shrink-0">
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800/90 text-zinc-300 font-medium shrink-0">
               {seat.position}
             </span>
           )}
@@ -129,19 +129,19 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
 
         {/* Row 2: Stack + Profile/Turn Tag */}
         <div className="flex items-center justify-between mt-1 gap-2">
-          <span className="text-sm font-bold text-emerald-300 tabular-nums">
+          <span className="text-sm font-semibold text-zinc-100 tabular-nums">
             {seat.chips.toLocaleString('tr-TR')}
           </span>
           {seat.all_in ? (
-            <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-rose-600 text-white">
+            <span className="text-[9px] font-semibold uppercase px-1.5 py-0.5 rounded bg-rose-900/80 text-rose-200 border border-rose-700/60">
               ALL-IN
             </span>
           ) : seat.is_turn ? (
-            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
+            <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-zinc-200 text-zinc-950">
               Sıra
             </span>
           ) : (
-            <span className="text-[10px] text-slate-500 font-medium">
+            <span className="text-[10px] text-zinc-500 font-medium">
               {PROFILE_LABELS[seat.profile] || seat.profile.toUpperCase()}
             </span>
           )}
@@ -149,16 +149,16 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
 
         {/* Winner payout or subtle hand label on showdown / hero */}
         {isWinner && winAmount ? (
-          <div className="mt-1 text-[11px] font-bold text-amber-300 truncate">
+          <div className="mt-1 text-[11px] font-semibold text-amber-300 truncate">
             +{winAmount.toLocaleString('tr-TR')} çip kazandı
           </div>
         ) : seat.is_human && seat.hand_description && !seat.folded ? (
-          <div className="mt-0.5 text-[10px] text-slate-400 truncate">{seat.hand_description}</div>
+          <div className="mt-0.5 text-[10px] text-zinc-400 truncate">{seat.hand_description}</div>
         ) : null}
 
         {/* Optional HUD (Hidden by default for cleanliness) */}
         {showHud && hud && hud.hands > 0 && (
-          <div className="mt-1.5 pt-1 border-t border-slate-800 flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
+          <div className="mt-1.5 pt-1 border-t border-zinc-800 flex items-center justify-between text-[10px] text-zinc-400 tabular-nums">
             <span>V {hud.vpip}%</span>
             <span>P {hud.pfr}%</span>
             <span>AF {hud.af}</span>
@@ -170,16 +170,16 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
       <div className="flex items-center justify-center gap-1.5 min-h-[24px]">
         {seat.last_action && (
           <span
-            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wide border shadow-sm transition-transform ${
-              ACTION_BADGE_STYLE[seat.last_action] || 'bg-slate-800 text-slate-200 border-slate-700'
-            } ${isLatestActor ? 'ring-2 ring-white/60 scale-105' : ''}`}
+            className={`px-2.5 py-0.5 rounded-md text-[10px] font-semibold tracking-wide border transition ${
+              ACTION_BADGE_STYLE[seat.last_action] || 'bg-zinc-900 text-zinc-200 border-zinc-700'
+            }`}
           >
             {formatActionLabel(seat.last_action, seat.last_action_amount)}
           </span>
         )}
         {seat.street_bet > 0 && !seat.last_action && (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[10px] font-bold tabular-nums">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-700 text-zinc-200 text-[10px] font-semibold tabular-nums">
+            <span className="w-1.5 h-1.5 rounded-full bg-zinc-400" />
             {seat.street_bet}
           </span>
         )}

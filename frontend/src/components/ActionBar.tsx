@@ -78,20 +78,20 @@ export const ActionBar: React.FC<ActionBarProps> = ({
 
   if (phase === 'showdown' || phase === 'idle') {
     return (
-      <div className="bg-slate-900/95 border border-slate-800 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-center gap-3 shadow-xl">
+      <div className="bg-[#14161a] border border-zinc-800 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-center gap-3">
         {heroChips <= 0 ? (
           <button
             onClick={onRebuy}
             disabled={disabled}
-            className="px-6 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition cursor-pointer disabled:opacity-50"
+            className="px-6 py-2.5 rounded-lg bg-zinc-200 hover:bg-white text-zinc-950 font-semibold text-sm transition cursor-pointer disabled:opacity-50"
           >
-            Çip Bitti — Rebuy Yap & Devam Et
+            Çip Bitti — Rebuy Yap &amp; Devam Et
           </button>
         ) : (
           <button
             onClick={onNextHand}
             disabled={disabled}
-            className="px-7 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition shadow-lg shadow-emerald-500/20 cursor-pointer disabled:opacity-50"
+            className="px-7 py-2.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-sm transition cursor-pointer disabled:opacity-50"
           >
             Yeni El Dağıt (Space)
           </button>
@@ -102,7 +102,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
 
   if (!legal) {
     return (
-      <div className="bg-slate-900/90 border border-slate-800 rounded-2xl px-5 py-3 flex items-center justify-center gap-3 text-sm text-slate-300">
+      <div className="bg-[#14161a] border border-zinc-800 rounded-xl px-5 py-3 flex items-center justify-center gap-3 text-sm text-zinc-400">
         <span>
           {waitingActorName ? `${waitingActorName} hamle yapıyor...` : 'Rakiplerin hamlesi bekleniyor...'}
         </span>
@@ -110,7 +110,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
           <button
             type="button"
             onClick={onSkipPlayback}
-            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-emerald-300 inline-flex items-center gap-1 cursor-pointer"
+            className="px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-200 inline-flex items-center gap-1 cursor-pointer"
           >
             <FastForward className="w-3.5 h-3.5" />
             Atla
@@ -141,10 +141,10 @@ export const ActionBar: React.FC<ActionBarProps> = ({
   ];
 
   return (
-    <div className="bg-slate-900/95 border border-slate-800 rounded-2xl p-3.5 shadow-xl flex flex-col gap-2.5">
+    <div className="bg-[#14161a] border border-zinc-800 rounded-xl p-3.5 flex flex-col gap-2.5">
       {/* Crisp 1-line decision prompt */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-1">
-        <span className="font-semibold text-emerald-300">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-0.5">
+        <span className="font-medium text-zinc-300">
           {legal.can_check
             ? 'Sıra sende · Önünde bahis yok (Check ücretsiz)'
             : `Sıra sende · Görmek için ${legal.call_amount.toLocaleString('tr-TR')} çip gerekiyor`}
@@ -153,7 +153,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
           <button
             type="button"
             onClick={() => setBetTo(Math.max(minR, Math.min(maxR, suggestedBet)))}
-            className="text-[11px] px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+            className="text-[11px] px-2.5 py-0.5 rounded-md bg-zinc-800 border border-zinc-700 text-zinc-200 hover:bg-zinc-700 cursor-pointer transition"
           >
             Koç Önerisi: {suggestedBet} çip (Uygula)
           </button>
@@ -169,7 +169,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
                 type="button"
                 disabled={disabled}
                 onClick={b.action}
-                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition cursor-pointer disabled:opacity-40"
+                className="px-2.5 py-1 rounded-md bg-[#1c1f26] hover:bg-zinc-800 text-zinc-200 text-xs font-medium border border-zinc-800 transition cursor-pointer disabled:opacity-40"
               >
                 {b.label}
               </button>
@@ -185,7 +185,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
               value={betTo}
               disabled={disabled}
               onChange={(e) => setBetTo(Number(e.target.value))}
-              className="flex-1 accent-emerald-500 cursor-pointer"
+              className="flex-1 accent-zinc-200 cursor-pointer"
             />
             <input
               type="number"
@@ -194,7 +194,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
               value={betTo}
               disabled={disabled}
               onChange={(e) => setBetTo(Math.max(minR, Math.min(maxR, Number(e.target.value) || minR)))}
-              className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-right text-sm font-bold text-amber-300 tabular-nums"
+              className="w-20 bg-[#0c0e12] border border-zinc-700 rounded-md px-2 py-1 text-right text-sm font-semibold text-zinc-100 tabular-nums"
             />
           </div>
         </div>
@@ -205,9 +205,9 @@ export const ActionBar: React.FC<ActionBarProps> = ({
           type="button"
           disabled={disabled || !legal.can_fold}
           onClick={() => onAction('fold')}
-          className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-rose-950/80 hover:border-rose-500/60 border border-slate-700 text-slate-200 font-bold text-sm transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+          className="py-2.5 px-4 rounded-lg bg-[#1c1f26] hover:bg-rose-950/70 hover:border-rose-800/70 border border-zinc-800 text-zinc-200 font-semibold text-sm transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
         >
-          Fold <span className="text-xs text-slate-400 font-normal">(F)</span>
+          Fold <span className="text-xs text-zinc-500 font-normal">(F)</span>
         </button>
 
         {legal.can_check ? (
@@ -215,18 +215,18 @@ export const ActionBar: React.FC<ActionBarProps> = ({
             type="button"
             disabled={disabled}
             onClick={() => onAction('check')}
-            className="py-2.5 px-4 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm transition shadow-lg shadow-sky-600/20 cursor-pointer disabled:opacity-40"
+            className="py-2.5 px-4 rounded-lg bg-[#1e3a5f] hover:bg-[#254978] border border-blue-800/60 text-zinc-100 font-semibold text-sm transition cursor-pointer disabled:opacity-40"
           >
-            Check <span className="text-xs text-sky-200 font-normal">(C)</span>
+            Check <span className="text-xs text-blue-200/70 font-normal">(C)</span>
           </button>
         ) : (
           <button
             type="button"
             disabled={disabled || legal.call_amount <= 0}
             onClick={() => onAction('call')}
-            className="py-2.5 px-4 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm transition shadow-lg shadow-sky-600/20 cursor-pointer disabled:opacity-40"
+            className="py-2.5 px-4 rounded-lg bg-[#1e3a5f] hover:bg-[#254978] border border-blue-800/60 text-zinc-100 font-semibold text-sm transition cursor-pointer disabled:opacity-40"
           >
-            Call {legal.call_amount} <span className="text-xs text-sky-200 font-normal">(C)</span>
+            Call {legal.call_amount} <span className="text-xs text-blue-200/70 font-normal">(C)</span>
           </button>
         )}
 
@@ -235,17 +235,17 @@ export const ActionBar: React.FC<ActionBarProps> = ({
             type="button"
             disabled={disabled}
             onClick={() => onAction(betTo >= maxR ? 'all_in' : legal.can_bet ? 'bet' : 'raise', betTo)}
-            className="py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition shadow-lg shadow-emerald-500/20 cursor-pointer disabled:opacity-40"
+            className="py-2.5 px-4 rounded-lg bg-[#195338] hover:bg-[#1f6645] border border-emerald-700/60 text-white font-semibold text-sm transition cursor-pointer disabled:opacity-40"
           >
             {betTo >= maxR
               ? `All-in (${maxR})`
               : legal.can_bet
               ? `Bet ${betTo}`
               : `Raise → ${betTo}`}{' '}
-            <span className="text-xs text-emerald-950/75 font-normal">(R)</span>
+            <span className="text-xs text-emerald-200/75 font-normal">(R)</span>
           </button>
         ) : (
-          <div className="py-2.5 px-4 rounded-xl bg-slate-800/40 border border-slate-800 text-slate-500 text-xs flex items-center justify-center">
+          <div className="py-2.5 px-4 rounded-lg bg-[#101216] border border-zinc-800/70 text-zinc-500 text-xs flex items-center justify-center">
             Raise Kapalı
           </div>
         )}
