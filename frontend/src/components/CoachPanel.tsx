@@ -189,12 +189,6 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                     </div>
                   </div>
 
-                  {advice.math_vs_bot_comparison && (
-                    <p className="text-[11px] text-zinc-400 leading-relaxed">
-                      {advice.math_vs_bot_comparison.explanation_tr}
-                    </p>
-                  )}
-
                   {/* 3 Clean Metrics */}
                   <div className="grid grid-cols-3 gap-2 pt-2.5 border-t border-zinc-800">
                     <div className="rounded-lg bg-[#121418] px-2 py-2 text-center border border-zinc-800/70">
@@ -249,74 +243,6 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                     </div>
                   )}
                 </div>
-
-                {/* Out & Improvement Odds Card */}
-                {advice.outs_analysis && (
-                  <div className="rounded-xl bg-[#191c22] border border-zinc-800 p-3.5 flex flex-col gap-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-300">
-                        Out &amp; Gelişme İhtimali
-                      </span>
-                      {advice.outs_analysis.total_outs > 0 && (
-                        <span className="px-2 py-0.5 rounded-md bg-zinc-800 text-zinc-200 font-semibold text-[11px]">
-                          {advice.outs_analysis.total_outs} Out
-                        </span>
-                      )}
-                    </div>
-
-                    {advice.outs_analysis.total_outs > 0 ? (
-                      <>
-                        <div className="grid grid-cols-2 gap-2">
-                          <div className="rounded-lg bg-[#121418] border border-zinc-800 p-2">
-                            <div className="text-[10px] text-zinc-500">Sonraki Kartta</div>
-                            <div className="text-sm font-bold text-zinc-100 tabular-nums mt-0.5">
-                              %{advice.outs_analysis.next_card_pct}
-                            </div>
-                          </div>
-                          <div className="rounded-lg bg-[#121418] border border-zinc-800 p-2">
-                            <div className="text-[10px] text-zinc-500">River&apos;a Kadar</div>
-                            <div className="text-sm font-bold text-emerald-400 tabular-nums mt-0.5">
-                              %{advice.outs_analysis.by_river_pct}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="rounded-lg bg-[#121418] border border-zinc-800 px-2.5 py-2 text-[11px] text-zinc-300">
-                          {advice.outs_analysis.rule_4_2_note}
-                        </div>
-
-                        <div className="flex flex-col gap-1.5">
-                          {advice.outs_analysis.categories.map((cat) => (
-                            <div
-                              key={cat.category_id}
-                              className="flex items-center justify-between gap-2 bg-[#121418] border border-zinc-800/70 rounded-lg px-2.5 py-1.5"
-                            >
-                              <div className="min-w-0">
-                                <span className="font-medium text-zinc-200">{cat.name}</span>
-                                <span className="ml-2 text-[10px] text-zinc-500 font-mono">
-                                  {cat.cards.slice(0, 6).join(' ')}
-                                  {cat.cards.length > 6 ? ` +${cat.cards.length - 6}` : ''}
-                                </span>
-                              </div>
-                              <span className="text-[11px] text-zinc-300 font-semibold shrink-0">
-                                {cat.count} out
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      </>
-                    ) : (
-                      <div className="flex flex-col gap-1.5">
-                        <p className="text-[11px] text-zinc-300 leading-relaxed">
-                          {advice.outs_analysis.summary_tr}
-                        </p>
-                        {advice.outs_analysis.rule_4_2_note && (
-                          <p className="text-[10px] text-zinc-500">{advice.outs_analysis.rule_4_2_note}</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
               </>
             ) : (
               <div className="text-zinc-500 py-12 text-center leading-relaxed">
