@@ -55,3 +55,74 @@ def test_study_spots_charts_and_drills():
     d_v2 = r_v2.json()
     assert len(d_v2["board"]) == 5
     assert d_v2["exploitability_pct"] < 1.0
+
+
+
+def test_study_mistake_persistence_and_resolution(tmp_path):
+    from storage.study_store import StudyMistakeStore
+
+    store_path = tmp_path / "study_mistakes.json"
+    st = StudyMistakeStore(str(store_path))
+
+    # 1. Record a wrong drill attempt -> creates unresolved mistake
+    res1 = st.record_drill_attempt(
+        spot_id="bb_vs_btn",
+        title="BB vs BTN Açılış",
+        mode="preflop",
+        hero_pos="BB",
+        villain_pos="BTN",
+        user_action="fold",
+        best_action="call",
+        probs={"raise": 0, "call": 100, "fold": 0},
+        is_correct=False,
+        hero_cards=["Ks", "9s"],
+        hand_key="K9s",
+    )
+    mid = res1["created_mistake_id"]
+    assert mid is not None
+
+    # 2. Record a live table mistake
+    gmid = st.record_game_mistake(
+        hand_number=7,
+        street="river",
+        hero_pos="BB",
+        villain_pos="BTN",
+        hero_cards=["As", "Kh"],
+        board=["Kd", "9c", "4s", "2h", "7d"],
+        hand_label="Top Pair",
+        pot=120,
+        to_call=60,
+        can_call=True,
+        user_action="fold",
+        best_action="call",
+        probs={"raise": 10.0, "call": 88.0, "fold": 2.0},
+        action_context="Canlı Masa El #7",
+    )
+    assert gmid
+
+    # 3. Reload from disk and verify persistence
+    st2 = StudyMistakeStore(str(store_path))
+    summary = st2.get_summary_and_mistakes("unresolved")
+    assert summary["stats"]["unresolved_count"] == 2
+    assert summary["stats"]["game_mistakes_count"] == 1
+    assert summary["stats"]["drill_mistakes_count"] == 1
+
+    # 4. Review the drill mistake correctly -> resolves it
+    res2 = st2.record_drill_attempt(
+        spot_id="bb_vs_btn",
+        title="BB vs BTN Açılış",
+        mode="preflop",
+        hero_pos="BB",
+        villain_pos="BTN",
+        user_action="call",
+        best_action="call",
+        probs={"raise": 0, "call": 100, "fold": 0},
+        is_correct=True,
+        hero_cards=["Ks", "9s"],
+        hand_key="K9s",
+        review_mistake_id=mid,
+    )
+    assert res2["resolved_mistake_id"] == mid
+    summary2 = st2.get_summary_and_mistakes("all")
+    assert summary2["stats"]["unresolved_count"] == 1
+    assert summary2["stats"]["resolved_count"] == 1

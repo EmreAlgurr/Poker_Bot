@@ -52,12 +52,14 @@ from bot_ai.profiles import BOT_PROFILES, SIX_MAX_PRESETS
 from poker_engine.cards import cards_to_strs
 from poker_engine.game import PokerTable
 from storage.hand_history import HandHistoryStore
+from storage.study_store import StudyMistakeStore
 
 DATA_DIR = os.path.join(_BACKEND_DIR, "data")
 BLUEPRINT_PATH = os.path.join(DATA_DIR, "mccfr_blueprint.json")
 CHECKPOINT_PATH = os.path.join(DATA_DIR, "mccfr_checkpoint.pkl")
 CPP_CHECKPOINT_PATH = os.path.join(DATA_DIR, "cpp_mccfr_v3.bin")
 HISTORY_PATH = os.path.join(DATA_DIR, "hand_history.json")
+STUDY_STORE_PATH = os.path.join(DATA_DIR, "study_mistakes.json")
 
 
 class _TrainStatus:
@@ -218,6 +220,7 @@ class GameSession:
 # Global runtime containers
 blueprint = BlueprintLookup(BLUEPRINT_PATH if os.path.exists(BLUEPRINT_PATH) else None)
 history_store = HandHistoryStore(HISTORY_PATH, max_hands=200)
+study_store = StudyMistakeStore(STUDY_STORE_PATH)
 benchmark_store = BenchmarkStore(DEFAULT_BENCHMARK_PATH, max_runs=50)
 games: Dict[str, GameSession] = {}
 train_status = _TrainStatus()
@@ -454,6 +457,41 @@ def submit_action(game_id: str, req: PlayerActionRequest) -> Dict[str, Any]:
                 "draws": coach_snap["draws"],
             }
         )
+        # Auto-capture clear GTO mistakes from live play into persistent study_store
+        gto_probs = coach_snap.get("gto_probs") or {}
+        best_act = coach_snap.get("recommended_action")
+        act_key = "fold" if req.action == "fold" else ("call" if req.action in ("check", "call") else "raise")
+        if best_act and best_act in gto_probs and act_key in gto_probs:
+            chosen_p = float(gto_probs.get(act_key, 0.0))
+            best_p = float(gto_probs.get(best_act, 0.0))
+            if act_key != best_act and chosen_p < 25.0 and best_p >= 55.0:
+                hero_pos = table.hand_positions.get(session.hero_seat, "BTN")
+                opp_seats = [
+                    s for s in table.seats
+                    if s.seat_idx != session.hero_seat and s.in_hand and not s.folded
+                ]
+                villain_pos = table.hand_positions.get(opp_seats[0].seat_idx) if opp_seats else None
+                to_call_val = int(coach_snap.get("call_chips", 0))
+                ctx_txt = (
+                    f"Canlı Masa El #{table.hand_number} · {hero_pos} · Pot {table.pot} çip"
+                    + (f" · Görmek için {to_call_val} çip" if to_call_val > 0 else " · Check/Bet sırası")
+                )
+                study_store.record_game_mistake(
+                    hand_number=table.hand_number,
+                    street=table.phase,
+                    hero_pos=hero_pos,
+                    villain_pos=villain_pos,
+                    hero_cards=cards_to_strs(table.seats[session.hero_seat].hole_cards),
+                    board=cards_to_strs(table.board),
+                    hand_label=str(coach_snap.get("hand_label", "")),
+                    pot=int(table.pot),
+                    to_call=to_call_val,
+                    can_call=True,
+                    user_action=act_key,
+                    best_action=str(best_act),
+                    probs={k: float(v) for k, v in gto_probs.items()},
+                    action_context=ctx_txt,
+                )
 
     try:
         hero_evs = [
@@ -807,6 +845,54 @@ def study_drill_visual(req: VisualDrillRequest) -> Dict[str, Any]:
         pot_type=pot_type,
         street=street,
     )
+
+
+class RecordDrillRequest(BaseModel):
+    spot_id: str
+    title: str
+    mode: str
+    hero_pos: str
+    villain_pos: Optional[str] = None
+    user_action: str
+    best_action: str
+    probs: Dict[str, int]
+    is_correct: bool
+    hero_cards: List[str]
+    board: Optional[List[str]] = None
+    hand_key: Optional[str] = None
+    hand_detail: Optional[str] = None
+    pot: Optional[int] = None
+    to_call: Optional[int] = None
+    facing_bet: Optional[bool] = None
+    can_call: bool = True
+    action_context: str = ""
+    evs: Optional[Dict[str, float]] = None
+    module_id: Optional[str] = None
+    review_mistake_id: Optional[str] = None
+
+
+@app.post("/api/study/record")
+def study_record_drill(req: RecordDrillRequest) -> Dict[str, Any]:
+    return study_store.record_drill_attempt(**req.model_dump())
+
+
+@app.get("/api/study/mistakes")
+def study_get_mistakes(filter_mode: str = "all", limit: int = 80) -> Dict[str, Any]:
+    return study_store.get_summary_and_mistakes(filter_mode=filter_mode, limit=limit)
+
+
+@app.delete("/api/study/mistakes/{mistake_id}")
+def study_delete_mistake(mistake_id: str) -> Dict[str, Any]:
+    ok = study_store.delete_mistake(mistake_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Hata kaydı bulunamadı")
+    return {"deleted": True, "id": mistake_id}
+
+
+@app.post("/api/study/mistakes/clear-resolved")
+def study_clear_resolved() -> Dict[str, Any]:
+    removed = study_store.clear_resolved()
+    return {"removed": removed}
 
 
 @app.get("/api/study/drill/river")

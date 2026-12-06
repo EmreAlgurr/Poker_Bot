@@ -12,6 +12,7 @@ frontend/tsconfig.tsbuildinfo
 
 # Runtime & user session logs
 backend/data/hand_history.json
+backend/data/study_mistakes.json
 backend/data/*.tmp
 
 # Env & OS

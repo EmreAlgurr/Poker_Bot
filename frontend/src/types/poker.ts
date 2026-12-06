@@ -466,4 +466,53 @@ export interface StudyDrillQuestion {
   exploitability_pct?: number;
   active_combos?: number;
   elapsed_ms?: number;
+  review_mistake_id?: string;
+}
+
+export interface SavedMistake {
+  id: string;
+  source: 'game' | 'drill';
+  timestamp: string;
+  spot_id: string;
+  module_id: string | null;
+  title: string;
+  mode: 'preflop' | 'flop' | 'turn' | 'river';
+  hero_pos: string;
+  villain_pos: string | null;
+  action_context: string;
+  can_call: boolean;
+  facing_bet?: boolean;
+  hero_cards: string[];
+  board: string[];
+  hand_key: string | null;
+  hand_detail: string | null;
+  pot: number | null;
+  to_call: number | null;
+  user_action: 'raise' | 'call' | 'fold';
+  best_action: 'raise' | 'call' | 'fold';
+  probs: { raise: number; call: number; fold: number };
+  evs?: { fold: number; call: number; raise: number } | null;
+  resolved: boolean;
+  review_count: number;
+}
+
+export interface StudyMistakesResponse {
+  stats: {
+    total_attempts: number;
+    correct_attempts: number;
+    accuracy_pct: number;
+    unresolved_count: number;
+    resolved_count: number;
+    game_mistakes_count: number;
+    drill_mistakes_count: number;
+  };
+  top_leaks: {
+    key: string;
+    label: string;
+    spot_id: string | null;
+    module_id: string | null;
+    source: 'game' | 'drill';
+    mistakes: number;
+  }[];
+  mistakes: SavedMistake[];
 }

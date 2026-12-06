@@ -14,6 +14,7 @@ import type {
   SixMaxPreset,
   StudyChartData,
   StudyDrillQuestion,
+  StudyMistakesResponse,
   StudySpotSummary,
 } from '../types/poker';
 
@@ -172,4 +173,26 @@ export const api = {
     }),
 
   getRiverDrill: () => request<StudyDrillQuestion>('/api/study/drill/river'),
+
+  recordStudyAttempt: (payload: Record<string, unknown>) =>
+    request<{ attempt_id: string; created_mistake_id: string | null; resolved_mistake_id: string | null }>(
+      '/api/study/record',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  getStudyMistakes: (filterMode: 'all' | 'unresolved' | 'game' | 'drill' = 'all') =>
+    request<StudyMistakesResponse>(`/api/study/mistakes?filter_mode=${filterMode}`),
+
+  deleteStudyMistake: (mistakeId: string) =>
+    request<{ deleted: boolean; id: string }>(`/api/study/mistakes/${mistakeId}`, {
+      method: 'DELETE',
+    }),
+
+  clearResolvedMistakes: () =>
+    request<{ removed: number }>('/api/study/mistakes/clear-resolved', {
+      method: 'POST',
+    }),
 };

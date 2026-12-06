@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   BookOpen,
   CheckCircle2,
@@ -9,14 +10,18 @@ import {
   ListChecks,
   Play,
   RefreshCw,
+  RotateCcw,
+  Trash2,
   X,
   XCircle,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type {
   CurriculumModule,
+  SavedMistake,
   StudyChartData,
   StudyDrillQuestion,
+  StudyMistakesResponse,
   StudySpotSummary,
 } from '../types/poker';
 import { PlayingCard } from './PlayingCard';
@@ -76,10 +81,16 @@ function loadProgress(): Record<string, ModuleProgress> {
 }
 
 export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose }) => {
-  const [tab, setTab] = useState<'curriculum' | 'practice' | 'charts'>('curriculum');
+  const [tab, setTab] = useState<'curriculum' | 'practice' | 'charts' | 'mistakes'>('curriculum');
   const [curriculum, setCurriculum] = useState<CurriculumModule[]>([]);
   const [spots, setSpots] = useState<StudySpotSummary[]>([]);
   const [progress, setProgress] = useState<Record<string, ModuleProgress>>(loadProgress);
+
+  // Saved mistakes & persistent study memory
+  const [mistakesData, setMistakesData] = useState<StudyMistakesResponse | null>(null);
+  const [mistakeFilter, setMistakeFilter] = useState<'unresolved' | 'all' | 'game' | 'drill'>('unresolved');
+  const [reviewQueue, setReviewQueue] = useState<SavedMistake[]>([]);
+  const [reviewIdx, setReviewIdx] = useState(0);
 
   // Charts state
   const [selectedSpotId, setSelectedSpotId] = useState<string>('bb_vs_btn');
@@ -95,13 +106,26 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
 
   // Active Drill Session state
   const [activeDrillSource, setActiveDrillSource] = useState<
-    { kind: 'module'; moduleId: string; title: string } | { kind: 'visual'; title: string } | null
+    | { kind: 'module'; moduleId: string; title: string }
+    | { kind: 'visual'; title: string }
+    | { kind: 'review'; title: string }
+    | null
   >(null);
   const [question, setQuestion] = useState<StudyDrillQuestion | null>(null);
   const [loadingDrill, setLoadingDrill] = useState(false);
   const [userPick, setUserPick] = useState<'raise' | 'call' | 'fold' | null>(null);
   const [sessionStats, setSessionStats] = useState({ total: 0, correct: 0, streak: 0 });
   const [error, setError] = useState('');
+
+  const refreshMistakes = useCallback(
+    (flt: 'unresolved' | 'all' | 'game' | 'drill' = mistakeFilter) => {
+      api
+        .getStudyMistakes(flt)
+        .then((res) => setMistakesData(res))
+        .catch(() => {});
+    },
+    [mistakeFilter]
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -113,7 +137,8 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
       .getStudySpots()
       .then((res) => setSpots(res.spots))
       .catch(() => {});
-  }, [open]);
+    refreshMistakes(mistakeFilter);
+  }, [open, mistakeFilter, refreshMistakes]);
 
   useEffect(() => {
     if (!open || !selectedSpotId) return;
@@ -139,10 +164,51 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
     });
   }, []);
 
+  const mistakeToQuestion = (m: SavedMistake): StudyDrillQuestion => ({
+    mode: m.mode,
+    spot_id: m.spot_id,
+    module_id: m.module_id || undefined,
+    title: m.title,
+    hero_pos: m.hero_pos,
+    villain_pos: m.villain_pos,
+    action_context: m.action_context,
+    can_call: m.can_call,
+    facing_bet: m.facing_bet,
+    hand_key: m.hand_key || undefined,
+    hand_detail: m.hand_detail || undefined,
+    hero_cards: m.hero_cards,
+    board: m.board,
+    pot: m.pot || undefined,
+    to_call: m.to_call || undefined,
+    probs: m.probs,
+    best_action: m.best_action,
+    evs: m.evs || undefined,
+    review_mistake_id: m.id,
+  });
+
   const fetchNextQuestion = useCallback(
     async (
-      src: { kind: 'module'; moduleId: string; title: string } | { kind: 'visual'; title: string }
+      src:
+        | { kind: 'module'; moduleId: string; title: string }
+        | { kind: 'visual'; title: string }
+        | { kind: 'review'; title: string }
     ) => {
+      if (src.kind === 'review') {
+        const nextIdx = reviewIdx + 1;
+        if (nextIdx >= reviewQueue.length) {
+          setActiveDrillSource(null);
+          setQuestion(null);
+          setUserPick(null);
+          setTab('mistakes');
+          refreshMistakes();
+          return;
+        }
+        setReviewIdx(nextIdx);
+        setUserPick(null);
+        setQuestion(mistakeToQuestion(reviewQueue[nextIdx]));
+        return;
+      }
+
       setLoadingDrill(true);
       setUserPick(null);
       setError('');
@@ -163,8 +229,22 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
         setLoadingDrill(false);
       }
     },
-    [heroSeat, villainSeat, startSpot, actionType]
+    [heroSeat, villainSeat, startSpot, actionType, reviewIdx, reviewQueue, refreshMistakes]
   );
+
+  const startMistakeReview = (items: SavedMistake[]) => {
+    if (items.length === 0) return;
+    setReviewQueue(items);
+    setReviewIdx(0);
+    setSessionStats({ total: 0, correct: 0, streak: 0 });
+    setUserPick(null);
+    setActiveDrillSource({
+      kind: 'review',
+      title: `Hata Tekrarı (${items.length} el)`,
+    });
+    setQuestion(mistakeToQuestion(items[0]));
+    setTab('practice');
+  };
 
   const startModuleDrill = (mod: CurriculumModule) => {
     const src = { kind: 'module' as const, moduleId: mod.id, title: `#${mod.num} ${mod.title}` };
@@ -199,8 +279,35 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
       if (activeDrillSource?.kind === 'module') {
         saveModuleResult(activeDrillSource.moduleId, isOk);
       }
+      // Persist every attempt & mistake to backend disk store
+      api
+        .recordStudyAttempt({
+          spot_id: question.spot_id,
+          title: question.title,
+          mode: question.mode,
+          hero_pos: question.hero_pos,
+          villain_pos: question.villain_pos,
+          user_action: choice,
+          best_action: question.best_action,
+          probs: question.probs,
+          is_correct: isOk,
+          hero_cards: question.hero_cards,
+          board: question.board || [],
+          hand_key: question.hand_key || null,
+          hand_detail: question.hand_detail || null,
+          pot: question.pot || null,
+          to_call: question.to_call || null,
+          facing_bet: question.facing_bet ?? null,
+          can_call: question.can_call,
+          action_context: question.action_context,
+          evs: question.evs || null,
+          module_id: activeDrillSource?.kind === 'module' ? activeDrillSource.moduleId : null,
+          review_mistake_id: question.review_mistake_id || null,
+        })
+        .then(() => refreshMistakes())
+        .catch(() => {});
     },
-    [question, userPick, activeDrillSource, saveModuleResult]
+    [question, userPick, activeDrillSource, saveModuleResult, refreshMistakes]
   );
 
   // Keyboard shortcuts during active drill
@@ -283,43 +390,63 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
           </button>
         </div>
 
-        {/* 3 Clean Tabs */}
-        <div className="grid grid-cols-3 border-b border-zinc-800 bg-[#0e1014] shrink-0">
+        {/* 4 Clean Tabs */}
+        <div className="grid grid-cols-4 border-b border-zinc-800 bg-[#0e1014] shrink-0">
           <button
             type="button"
             onClick={() => setTab('curriculum')}
-            className={`py-2.5 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+            className={`py-2.5 px-2 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
               tab === 'curriculum'
                 ? 'text-zinc-100 border-b-2 border-zinc-200 bg-[#121418]'
                 : 'text-zinc-500 hover:text-zinc-300'
             }`}
           >
             <ListChecks className="w-3.5 h-3.5" />
-            Müfredat (18 Modül)
+            <span className="truncate">Müfredat (18)</span>
           </button>
           <button
             type="button"
             onClick={() => setTab('practice')}
-            className={`py-2.5 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+            className={`py-2.5 px-2 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
               tab === 'practice'
                 ? 'text-zinc-100 border-b-2 border-zinc-200 bg-[#121418]'
                 : 'text-zinc-500 hover:text-zinc-300'
             }`}
           >
             <Gamepad2 className="w-3.5 h-3.5" />
-            Görsel Masa (Pratik)
+            <span className="truncate">Görsel Masa</span>
           </button>
           <button
             type="button"
             onClick={() => setTab('charts')}
-            className={`py-2.5 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+            className={`py-2.5 px-2 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
               tab === 'charts'
                 ? 'text-zinc-100 border-b-2 border-zinc-200 bg-[#121418]'
                 : 'text-zinc-500 hover:text-zinc-300'
             }`}
           >
             <Grid3X3 className="w-3.5 h-3.5" />
-            GTO Tabloları (13×13)
+            <span className="truncate">Tablolar (31)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab('mistakes');
+              refreshMistakes();
+            }}
+            className={`py-2.5 px-2 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+              tab === 'mistakes'
+                ? 'text-zinc-100 border-b-2 border-zinc-200 bg-[#121418]'
+                : 'text-zinc-500 hover:text-zinc-300'
+            }`}
+          >
+            <AlertTriangle className="w-3.5 h-3.5" />
+            <span className="truncate">
+              Hatalarım
+              {mistakesData && mistakesData.stats.unresolved_count > 0
+                ? ` (${mistakesData.stats.unresolved_count})`
+                : ''}
+            </span>
           </button>
         </div>
 
@@ -950,6 +1077,201 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
                   </div>
 
                   <p className="text-[11px] text-zinc-400 leading-relaxed px-1">{chartData.tip_tr}</p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ================= TAB 4: PERSISTENT MISTAKES & LEAK REVIEW ================= */}
+          {tab === 'mistakes' && (
+            <div className="flex flex-col gap-4 max-w-3xl mx-auto">
+              {/* Summary Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="rounded-xl bg-[#181b20] border border-zinc-800 p-3">
+                  <div className="text-[10px] uppercase text-zinc-500">Toplam Çalışma</div>
+                  <div className="text-lg font-bold text-zinc-100 tabular-nums mt-0.5">
+                    {mistakesData?.stats.total_attempts ?? 0} el
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#181b20] border border-zinc-800 p-3">
+                  <div className="text-[10px] uppercase text-zinc-500">Genel Doğruluk</div>
+                  <div className="text-lg font-bold text-zinc-100 tabular-nums mt-0.5">
+                    %{mistakesData?.stats.accuracy_pct ?? 0}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#181b20] border border-zinc-800 p-3">
+                  <div className="text-[10px] uppercase text-zinc-500">Açık Hata</div>
+                  <div className="text-lg font-bold text-amber-300 tabular-nums mt-0.5">
+                    {mistakesData?.stats.unresolved_count ?? 0}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#181b20] border border-zinc-800 p-3">
+                  <div className="text-[10px] uppercase text-zinc-500">Düzeltilen</div>
+                  <div className="text-lg font-bold text-emerald-400 tabular-nums mt-0.5">
+                    {mistakesData?.stats.resolved_count ?? 0}
+                  </div>
+                </div>
+              </div>
+
+              {/* Action Bar: Review All Mistakes + Filters */}
+              <div className="rounded-xl bg-[#181b20] border border-zinc-800 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {(
+                    [
+                      { k: 'unresolved', l: 'Açık Hatalar' },
+                      { k: 'game', l: 'Masa Elleri' },
+                      { k: 'drill', l: 'Study Drill' },
+                      { k: 'all', l: 'Tümü' },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.k}
+                      type="button"
+                      onClick={() => {
+                        setMistakeFilter(f.k);
+                        refreshMistakes(f.k);
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium border cursor-pointer transition ${
+                        mistakeFilter === f.k
+                          ? 'bg-zinc-200 border-zinc-200 text-zinc-950'
+                          : 'bg-[#101216] border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {f.l}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {mistakesData && mistakesData.stats.resolved_count > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        api.clearResolvedMistakes().then(() => refreshMistakes());
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#101216] hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                    >
+                      Düzeltilenleri Temizle
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!mistakesData || mistakesData.mistakes.filter((m) => !m.resolved).length === 0}
+                    onClick={() => {
+                      if (!mistakesData) return;
+                      const openList = mistakesData.mistakes.filter((m) => !m.resolved);
+                      startMistakeReview(openList.length > 0 ? openList : mistakesData.mistakes);
+                    }}
+                    className="px-3.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-40 transition"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Hatalarımı Tekrar Çalış
+                  </button>
+                </div>
+              </div>
+
+              {/* Top Leaks */}
+              {mistakesData && mistakesData.top_leaks.length > 0 && (
+                <div className="rounded-xl bg-[#181b20] border border-zinc-800 p-3.5 flex flex-col gap-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    En Çok Hata Yapılan Konumlar
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {mistakesData.top_leaks.map((lk) => (
+                      <div
+                        key={lk.key}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#101216] border border-zinc-800 flex items-center gap-2 text-[11px]"
+                      >
+                        <span className="text-zinc-200 font-medium">{lk.label}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-rose-950/60 border border-rose-800/50 text-rose-300 font-semibold tabular-nums">
+                          {lk.mistakes} hata
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Saved Mistakes List */}
+              {!mistakesData || mistakesData.mistakes.length === 0 ? (
+                <div className="rounded-xl bg-[#101216] border border-zinc-800 py-12 px-4 text-center text-zinc-500 leading-relaxed">
+                  Henüz kaydedilmiş hata yok. Masada oynadığın ellerdeki belirgin GTO hataları ve Study
+                  drill&apos;lerinde yaptığın yanlışlar burada kalıcı olarak birikir.
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {mistakesData.mistakes.map((m) => (
+                    <div
+                      key={m.id}
+                      className={`rounded-xl border px-3.5 py-3 flex flex-wrap items-center justify-between gap-3 ${
+                        m.resolved
+                          ? 'bg-[#14171c] border-zinc-800/60 opacity-70'
+                          : 'bg-[#181b20] border-zinc-800'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex items-center gap-1 shrink-0">
+                          {m.hero_cards.map((c, i) => (
+                            <PlayingCard key={`${c}-${i}`} card={c} fourColor={fourColor} size="xs" />
+                          ))}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span
+                              className={`text-[9px] font-semibold uppercase px-1.5 py-0.5 rounded border ${
+                                m.source === 'game'
+                                  ? 'bg-blue-950/60 border-blue-800/60 text-blue-200'
+                                  : 'bg-zinc-800 border-zinc-700 text-zinc-300'
+                              }`}
+                            >
+                              {m.source === 'game' ? 'Masa' : 'Drill'}
+                            </span>
+                            <span className="font-semibold text-zinc-100 truncate">{m.title}</span>
+                            {m.resolved && (
+                              <span className="text-[10px] text-emerald-400 font-semibold">✓ Düzeltildi</span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-zinc-400 mt-1 flex items-center gap-2 flex-wrap">
+                            <span>
+                              Sen: <strong className="text-rose-300 uppercase">{m.user_action}</strong>
+                            </span>
+                            <span>→</span>
+                            <span>
+                              GTO:{' '}
+                              <strong className="text-emerald-400 uppercase">
+                                {m.best_action} (%{m.probs[m.best_action]})
+                              </strong>
+                            </span>
+                            {m.board && m.board.length > 0 && (
+                              <span className="font-mono text-[10px] text-zinc-500">
+                                [{m.board.join(' ')}]
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => startMistakeReview([m])}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#101216] hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-medium text-[11px] cursor-pointer transition"
+                        >
+                          Tekrar Dene
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            api.deleteStudyMistake(m.id).then(() => refreshMistakes());
+                          }}
+                          title="Kaydı sil"
+                          className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-300 hover:bg-zinc-800 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
