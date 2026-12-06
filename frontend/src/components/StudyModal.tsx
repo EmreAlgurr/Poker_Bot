@@ -1,7 +1,24 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { BookOpen, CheckCircle2, Grid3X3, RefreshCw, Target, X, XCircle } from 'lucide-react';
+import {
+  ArrowLeft,
+  BookOpen,
+  CheckCircle2,
+  Circle,
+  Gamepad2,
+  Grid3X3,
+  ListChecks,
+  Play,
+  RefreshCw,
+  X,
+  XCircle,
+} from 'lucide-react';
 import { api } from '../api/client';
-import type { StudyChartData, StudyDrillQuestion, StudySpotSummary } from '../types/poker';
+import type {
+  CurriculumModule,
+  StudyChartData,
+  StudyDrillQuestion,
+  StudySpotSummary,
+} from '../types/poker';
 import { PlayingCard } from './PlayingCard';
 
 interface StudyModalProps {
@@ -10,7 +27,26 @@ interface StudyModalProps {
   onClose: () => void;
 }
 
+type SeatPos = 'UTG' | 'HJ' | 'CO' | 'BTN' | 'SB' | 'BB';
+type StartSpot = 'preflop' | 'flop' | 'turn' | 'river';
+
+interface ModuleProgress {
+  total: number;
+  correct: number;
+}
+
+const PROGRESS_KEY = 'holdemgto_study_progress_v1';
 const RANKS = ['A', 'K', 'Q', 'J', 'T', '9', '8', '7', '6', '5', '4', '3', '2'];
+
+// 6-Max visual oval coordinates (matching GTO Wizard's clean layout)
+const SEAT_LAYOUT: { pos: SeatPos; style: React.CSSProperties; hasDealer?: boolean }[] = [
+  { pos: 'CO', style: { top: '-18px', left: '34%', transform: 'translateX(-50%)' } },
+  { pos: 'BTN', style: { top: '-18px', left: '66%', transform: 'translateX(-50%)' }, hasDealer: true },
+  { pos: 'SB', style: { top: '50%', right: '-22px', transform: 'translateY(-50%)' } },
+  { pos: 'BB', style: { bottom: '-18px', left: '66%', transform: 'translateX(-50%)' } },
+  { pos: 'UTG', style: { bottom: '-18px', left: '34%', transform: 'translateX(-50%)' } },
+  { pos: 'HJ', style: { top: '50%', left: '-22px', transform: 'translateY(-50%)' } },
+];
 
 function cellKey(r: number, c: number): string {
   if (r === c) return RANKS[r] + RANKS[c];
@@ -24,35 +60,59 @@ function cellBackground(p: { raise: number; call: number; fold: number }): React
   if (r >= 99) return { background: '#195338' };
   if (c >= 99) return { background: '#1e3a5f' };
   if (r === 0 && c === 0) return { background: '#16191f' };
-  // Proportional horizontal gradient: Raise (green) | Call (blue) | Fold (dark)
-  const rEnd = r;
   const cEnd = r + c;
   return {
-    background: `linear-gradient(90deg, #195338 0% ${rEnd}%, #1e3a5f ${rEnd}% ${cEnd}%, #16191f ${cEnd}% 100%)`,
+    background: `linear-gradient(90deg, #195338 0% ${r}%, #1e3a5f ${r}% ${cEnd}%, #16191f ${cEnd}% 100%)`,
   };
 }
 
+function loadProgress(): Record<string, ModuleProgress> {
+  try {
+    const raw = localStorage.getItem(PROGRESS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
 export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose }) => {
-  const [tab, setTab] = useState<'charts' | 'drill'>('charts');
+  const [tab, setTab] = useState<'curriculum' | 'practice' | 'charts'>('curriculum');
+  const [curriculum, setCurriculum] = useState<CurriculumModule[]>([]);
   const [spots, setSpots] = useState<StudySpotSummary[]>([]);
+  const [progress, setProgress] = useState<Record<string, ModuleProgress>>(loadProgress);
+
+  // Charts state
   const [selectedSpotId, setSelectedSpotId] = useState<string>('bb_vs_btn');
   const [chartData, setChartData] = useState<StudyChartData | null>(null);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
-  // Drill state
-  const [drillTarget, setDrillTarget] = useState<string>('bb_vs_btn');
+  // Visual Practice Setup state
+  const [heroSeat, setHeroSeat] = useState<SeatPos>('BB');
+  const [villainSeat, setVillainSeat] = useState<SeatPos | null>('BTN');
+  const [pickRole, setPickRole] = useState<'hero' | 'villain'>('hero');
+  const [startSpot, setStartSpot] = useState<StartSpot>('preflop');
+  const [actionType, setActionType] = useState<string>('vs_open');
+
+  // Active Drill Session state
+  const [activeDrillSource, setActiveDrillSource] = useState<
+    { kind: 'module'; moduleId: string; title: string } | { kind: 'visual'; title: string } | null
+  >(null);
   const [question, setQuestion] = useState<StudyDrillQuestion | null>(null);
   const [loadingDrill, setLoadingDrill] = useState(false);
   const [userPick, setUserPick] = useState<'raise' | 'call' | 'fold' | null>(null);
-  const [stats, setStats] = useState({ total: 0, correct: 0, streak: 0 });
+  const [sessionStats, setSessionStats] = useState({ total: 0, correct: 0, streak: 0 });
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!open) return;
     api
+      .getStudyCurriculum()
+      .then((res) => setCurriculum(res.modules))
+      .catch(() => setError('Müfredat yüklenemedi'));
+    api
       .getStudySpots()
       .then((res) => setSpots(res.spots))
-      .catch(() => setError('Study tabloları yüklenemedi'));
+      .catch(() => {});
   }, [open]);
 
   useEffect(() => {
@@ -63,31 +123,67 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
       .catch(() => {});
   }, [open, selectedSpotId]);
 
-  const loadNextDrill = useCallback(
-    async (targetId: string) => {
+  const saveModuleResult = useCallback((modId: string, isOk: boolean) => {
+    setProgress((prev) => {
+      const cur = prev[modId] || { total: 0, correct: 0 };
+      const next = {
+        ...prev,
+        [modId]: { total: cur.total + 1, correct: cur.correct + (isOk ? 1 : 0) },
+      };
+      try {
+        localStorage.setItem(PROGRESS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota
+      }
+      return next;
+    });
+  }, []);
+
+  const fetchNextQuestion = useCallback(
+    async (
+      src: { kind: 'module'; moduleId: string; title: string } | { kind: 'visual'; title: string }
+    ) => {
       setLoadingDrill(true);
       setUserPick(null);
       setError('');
       try {
         const q =
-          targetId === 'cpp_river_dcfr'
-            ? await api.getRiverDrill()
-            : await api.getPreflopDrill(targetId);
+          src.kind === 'module'
+            ? await api.getModuleDrill(src.moduleId)
+            : await api.getVisualDrill({
+                hero_pos: heroSeat,
+                villain_pos: actionType === 'rfi' ? null : villainSeat,
+                starting_spot: startSpot,
+                action_type: actionType,
+              });
         setQuestion(q);
       } catch (e) {
-        setError(e instanceof Error ? e.message : 'Drill yüklenemedi');
+        setError(e instanceof Error ? e.message : 'El oluşturulamadı');
       } finally {
         setLoadingDrill(false);
       }
     },
-    []
+    [heroSeat, villainSeat, startSpot, actionType]
   );
 
-  useEffect(() => {
-    if (open && tab === 'drill') {
-      loadNextDrill(drillTarget);
-    }
-  }, [open, tab, drillTarget, loadNextDrill]);
+  const startModuleDrill = (mod: CurriculumModule) => {
+    const src = { kind: 'module' as const, moduleId: mod.id, title: `#${mod.num} ${mod.title}` };
+    setActiveDrillSource(src);
+    setSessionStats({ total: 0, correct: 0, streak: 0 });
+    setTab('practice');
+    fetchNextQuestion(src);
+  };
+
+  const startVisualDrill = () => {
+    const label =
+      startSpot === 'preflop'
+        ? `${heroSeat}${actionType !== 'rfi' && villainSeat ? ` vs ${villainSeat}` : ''} · ${actionType.replace('_', ' ').toUpperCase()}`
+        : `${heroSeat} vs ${villainSeat || 'BB'} · ${actionType.toUpperCase()} (${startSpot.toUpperCase()})`;
+    const src = { kind: 'visual' as const, title: label };
+    setActiveDrillSource(src);
+    setSessionStats({ total: 0, correct: 0, streak: 0 });
+    fetchNextQuestion(src);
+  };
 
   const submitAnswer = useCallback(
     (choice: 'raise' | 'call' | 'fold') => {
@@ -95,29 +191,33 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
       setUserPick(choice);
       const chosenProb = question.probs[choice];
       const isOk = choice === question.best_action || chosenProb >= 35;
-      setStats((prev) => ({
+      setSessionStats((prev) => ({
         total: prev.total + 1,
         correct: prev.correct + (isOk ? 1 : 0),
         streak: isOk ? prev.streak + 1 : 0,
       }));
+      if (activeDrillSource?.kind === 'module') {
+        saveModuleResult(activeDrillSource.moduleId, isOk);
+      }
     },
-    [question, userPick]
+    [question, userPick, activeDrillSource, saveModuleResult]
   );
 
-  // Keyboard shortcuts in Drill tab
+  // Keyboard shortcuts during active drill
   useEffect(() => {
-    if (!open || tab !== 'drill') return;
+    if (!open || tab !== 'practice' || !activeDrillSource) return;
     const onKey = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
       if (userPick !== null) {
         if (k === ' ' || k === 'enter') {
           e.preventDefault();
-          loadNextDrill(drillTarget);
+          fetchNextQuestion(activeDrillSource);
         }
         return;
       }
       if (!question) return;
-      if (k === 'f' && !(question.mode === 'river' && !question.facing_bet)) {
+      const canFold = !(question.mode !== 'preflop' && !question.facing_bet);
+      if (k === 'f' && canFold) {
         e.preventDefault();
         submitAnswer('fold');
       } else if (k === 'c' && question.can_call) {
@@ -130,15 +230,28 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, tab, userPick, question, drillTarget, loadNextDrill, submitAnswer]);
+  }, [open, tab, activeDrillSource, userPick, question, fetchNextQuestion, submitAnswer]);
+
+  const handleSeatClick = (pos: SeatPos) => {
+    if (pickRole === 'hero' || (startSpot === 'preflop' && actionType === 'rfi')) {
+      setHeroSeat(pos);
+      if (villainSeat === pos) {
+        setVillainSeat(pos === 'BTN' ? 'BB' : 'BTN');
+      }
+    } else {
+      if (pos !== heroSeat) setVillainSeat(pos);
+    }
+  };
 
   if (!open) return null;
 
+  const sections = ['Preflop', 'Postflop SRP', 'Postflop 3BP'];
   const categories = Array.from(new Set(spots.map((s) => s.category_label)));
   const activeHoverKey = hoveredKey || 'AA';
   const activeHoverProbs = chartData?.chart[activeHoverKey];
+  const accuracyPct =
+    sessionStats.total > 0 ? Math.round((sessionStats.correct / sessionStats.total) * 100) : 0;
 
-  const accuracyPct = stats.total > 0 ? Math.round((stats.correct / stats.total) * 100) : 0;
   const pickVerdict = (() => {
     if (!question || !userPick) return null;
     const p = question.probs[userPick];
@@ -151,14 +264,14 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
   })();
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-[#14161a] border border-zinc-800 rounded-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+      <div className="bg-[#121418] border border-zinc-800 rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-zinc-800 flex items-center justify-between bg-[#101216]">
+        <div className="px-5 py-3.5 border-b border-zinc-800 flex items-center justify-between bg-[#0e1014]">
           <div className="flex items-center gap-2.5">
             <BookOpen className="w-4 h-4 text-zinc-300" />
             <h2 className="font-semibold text-sm text-zinc-100">
-              Study — 100 BB GTO Tabloları &amp; Konum Drill&apos;i
+              Study — 6-Max 100 BB Müfredat, Görsel Masa &amp; GTO Tabloları
             </h2>
           </div>
           <button
@@ -170,31 +283,43 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
           </button>
         </div>
 
-        {/* 2 Clean Tabs */}
-        <div className="grid grid-cols-2 border-b border-zinc-800 bg-[#101216] shrink-0">
+        {/* 3 Clean Tabs */}
+        <div className="grid grid-cols-3 border-b border-zinc-800 bg-[#0e1014] shrink-0">
+          <button
+            type="button"
+            onClick={() => setTab('curriculum')}
+            className={`py-2.5 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+              tab === 'curriculum'
+                ? 'text-zinc-100 border-b-2 border-zinc-200 bg-[#121418]'
+                : 'text-zinc-500 hover:text-zinc-300'
+            }`}
+          >
+            <ListChecks className="w-3.5 h-3.5" />
+            Müfredat (18 Modül)
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('practice')}
+            className={`py-2.5 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+              tab === 'practice'
+                ? 'text-zinc-100 border-b-2 border-zinc-200 bg-[#121418]'
+                : 'text-zinc-500 hover:text-zinc-300'
+            }`}
+          >
+            <Gamepad2 className="w-3.5 h-3.5" />
+            Görsel Masa (Pratik)
+          </button>
           <button
             type="button"
             onClick={() => setTab('charts')}
-            className={`py-2.5 px-4 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition ${
+            className={`py-2.5 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
               tab === 'charts'
-                ? 'text-zinc-100 border-b-2 border-zinc-200 bg-[#14161a]'
+                ? 'text-zinc-100 border-b-2 border-zinc-200 bg-[#121418]'
                 : 'text-zinc-500 hover:text-zinc-300'
             }`}
           >
             <Grid3X3 className="w-3.5 h-3.5" />
             GTO Tabloları (13×13)
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('drill')}
-            className={`py-2.5 px-4 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition ${
-              tab === 'drill'
-                ? 'text-zinc-100 border-b-2 border-zinc-200 bg-[#14161a]'
-                : 'text-zinc-500 hover:text-zinc-300'
-            }`}
-          >
-            <Target className="w-3.5 h-3.5" />
-            Konum Drill&apos;i (Antrenman)
           </button>
         </div>
 
@@ -205,10 +330,524 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
             </div>
           )}
 
-          {/* ================= TAB 1: 13x13 GTO CHARTS ================= */}
+          {/* ================= TAB 1: 18-MODULE CURRICULUM ================= */}
+          {tab === 'curriculum' && (
+            <div className="flex flex-col gap-5 max-w-3xl mx-auto">
+              {sections.map((sec) => {
+                const mods = curriculum.filter((m) => m.section === sec);
+                if (mods.length === 0) return null;
+                return (
+                  <div key={sec} className="flex flex-col gap-2">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 px-1">
+                      {sec}
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      {mods.map((m) => {
+                        const pr = progress[m.id];
+                        const pct = pr && pr.total > 0 ? Math.round((pr.correct / pr.total) * 100) : 0;
+                        const completed = Boolean(pr && pr.total >= 5 && pct >= 70);
+                        return (
+                          <div
+                            key={m.id}
+                            className="rounded-xl bg-[#181b20] hover:bg-[#1d2027] border border-zinc-800/90 px-4 py-3 flex items-center justify-between gap-3 transition"
+                          >
+                            <div className="flex items-center gap-3.5 min-w-0">
+                              {completed ? (
+                                <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                              ) : (
+                                <Circle className="w-5 h-5 text-zinc-600 shrink-0" />
+                              )}
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[11px] font-mono text-zinc-500">#{m.num}</span>
+                                  <span className="font-semibold text-sm text-zinc-100 truncate">
+                                    {m.title}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-zinc-400 mt-0.5 truncate">{m.subtitle}</p>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              {pr && pr.total > 0 && (
+                                <span className="hidden sm:inline-block px-2 py-0.5 rounded-md bg-[#101216] border border-zinc-800 text-[11px] text-zinc-300 tabular-nums">
+                                  %{pct} ({pr.correct}/{pr.total})
+                                </span>
+                              )}
+                              {m.kind === 'preflop' && m.spot_ids.length > 0 && (
+                                <button
+                                  type="button"
+                                  title="13×13 GTO Tablosunu Gör"
+                                  onClick={() => {
+                                    setSelectedSpotId(m.spot_ids[0]);
+                                    setTab('charts');
+                                  }}
+                                  className="p-2 rounded-lg bg-[#101216] hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white cursor-pointer transition"
+                                >
+                                  <Grid3X3 className="w-4 h-4" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => startModuleDrill(m)}
+                                className="px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition"
+                              >
+                                <Gamepad2 className="w-3.5 h-3.5" />
+                                Çalış
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* ================= TAB 2: VISUAL 6-MAX TABLE PICKER & ACTIVE DRILL ================= */}
+          {tab === 'practice' && !activeDrillSource && (
+            <div className="flex flex-col items-center gap-6 py-2 max-w-2xl mx-auto">
+              {/* Role selector pills */}
+              <div className="flex items-center gap-2 text-[11px]">
+                <span className="text-zinc-500">Koltuk seçimi:</span>
+                <button
+                  type="button"
+                  onClick={() => setPickRole('hero')}
+                  className={`px-2.5 py-1 rounded-md border font-medium cursor-pointer transition ${
+                    pickRole === 'hero'
+                      ? 'bg-emerald-950/60 border-emerald-500/60 text-emerald-300'
+                      : 'bg-[#181b20] border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  HERO ({heroSeat})
+                </button>
+                {!(startSpot === 'preflop' && actionType === 'rfi') && (
+                  <button
+                    type="button"
+                    onClick={() => setPickRole('villain')}
+                    className={`px-2.5 py-1 rounded-md border font-medium cursor-pointer transition ${
+                      pickRole === 'villain'
+                        ? 'bg-amber-950/60 border-amber-500/60 text-amber-300'
+                        : 'bg-[#181b20] border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    RAKİP ({villainSeat || 'Seç'})
+                  </button>
+                )}
+              </div>
+
+              {/* Visual 6-Max Oval Table (GTO Wizard style) */}
+              <div className="relative w-full max-w-[460px] h-[220px] my-4 rounded-[110px] border-2 border-zinc-700/80 bg-[#15181e] flex items-center justify-center">
+                {/* Center 5 placeholder cards */}
+                <div className="flex items-center gap-1.5">
+                  {[0, 1, 2, 3, 4].map((i) => (
+                    <div
+                      key={i}
+                      className="w-9 h-13 rounded-md bg-[#1e222b] border border-zinc-700/80 flex items-center justify-center text-zinc-600 font-bold text-xs select-none"
+                    >
+                      {startSpot === 'flop' && i < 3
+                        ? 'F'
+                        : startSpot === 'turn' && i < 4
+                        ? i < 3
+                          ? 'F'
+                          : 'T'
+                        : startSpot === 'river'
+                        ? i < 3
+                          ? 'F'
+                          : i === 3
+                          ? 'T'
+                          : 'R'
+                        : '·'}
+                    </div>
+                  ))}
+                </div>
+
+                {/* 6 Interactive Seats */}
+                {SEAT_LAYOUT.map(({ pos, style, hasDealer }) => {
+                  const isHero = heroSeat === pos;
+                  const isVillain = !(startSpot === 'preflop' && actionType === 'rfi') && villainSeat === pos;
+                  return (
+                    <button
+                      key={pos}
+                      type="button"
+                      onClick={() => handleSeatClick(pos)}
+                      style={style}
+                      className={`absolute w-14 h-14 rounded-full flex items-center justify-center text-xs font-bold transition cursor-pointer border-2 ${
+                        isHero
+                          ? 'bg-[#172822] border-emerald-400 text-white shadow-lg'
+                          : isVillain
+                          ? 'bg-[#282017] border-amber-400 text-amber-200'
+                          : 'bg-[#181b20] border-zinc-700 text-zinc-300 hover:border-zinc-500 hover:text-white'
+                      }`}
+                    >
+                      {isHero && (
+                        <span className="absolute -top-2.5 px-1.5 py-0.5 rounded bg-emerald-500 text-zinc-950 text-[9px] font-black tracking-wide">
+                          HERO
+                        </span>
+                      )}
+                      {isVillain && !isHero && (
+                        <span className="absolute -top-2.5 px-1.5 py-0.5 rounded bg-amber-400 text-zinc-950 text-[9px] font-black tracking-wide">
+                          RAKİP
+                        </span>
+                      )}
+                      {hasDealer && (
+                        <span className="absolute -left-2 bottom-0 w-4 h-4 rounded-full bg-zinc-200 text-zinc-950 text-[9px] font-black flex items-center justify-center">
+                          D
+                        </span>
+                      )}
+                      {pos}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Starting Spot Selector */}
+              <div className="flex flex-col items-center gap-2 w-full">
+                <div className="text-[11px] font-medium text-zinc-400">Başlangıç Noktası</div>
+                <div className="inline-flex bg-[#0e1014] border border-zinc-800 rounded-lg p-1 gap-1">
+                  {(
+                    [
+                      { k: 'preflop', l: 'Preflop' },
+                      { k: 'flop', l: 'Flop' },
+                      { k: 'turn', l: 'Turn' },
+                      { k: 'river', l: 'River' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.k}
+                      type="button"
+                      onClick={() => {
+                        setStartSpot(opt.k);
+                        if (opt.k === 'preflop' && (actionType === 'srp' || actionType === '3bp')) {
+                          setActionType('vs_open');
+                        } else if (opt.k !== 'preflop' && !['srp', '3bp'].includes(actionType)) {
+                          setActionType('srp');
+                        }
+                      }}
+                      className={`px-4 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+                        startSpot === opt.k
+                          ? 'bg-zinc-200 text-zinc-950'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {opt.l}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Action / Pot Type Selector */}
+              <div className="flex flex-col items-center gap-2 w-full">
+                <div className="text-[11px] font-medium text-zinc-400">
+                  {startSpot === 'preflop' ? 'Preflop Aksiyonu' : 'Pot Tipi'}
+                </div>
+                {startSpot === 'preflop' ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full max-w-md">
+                    {(
+                      [
+                        { k: 'rfi', l: 'RFI (Açılış)' },
+                        { k: 'vs_open', l: 'vs Open' },
+                        { k: 'vs_3bet', l: 'vs 3-Bet' },
+                        { k: 'vs_4bet', l: 'vs 4-Bet' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.k}
+                        type="button"
+                        onClick={() => setActionType(opt.k)}
+                        className={`py-2 px-3 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                          actionType === opt.k
+                            ? 'bg-[#22262f] border-zinc-300 text-white'
+                            : 'bg-[#181b20] border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {opt.l}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2 w-full max-w-sm">
+                    {(
+                      [
+                        { k: 'srp', l: 'SRP (Single Raised Pot)' },
+                        { k: '3bp', l: '3BP (3-Bet Pot)' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.k}
+                        type="button"
+                        onClick={() => setActionType(opt.k)}
+                        className={`py-2 px-3 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                          actionType === opt.k
+                            ? 'bg-[#22262f] border-zinc-300 text-white'
+                            : 'bg-[#181b20] border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {opt.l}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={startVisualDrill}
+                className="px-7 py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-sm flex items-center gap-2 cursor-pointer transition"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                Antrenmanı Başlat
+              </button>
+            </div>
+          )}
+
+          {/* ================= TAB 2B: ACTIVE VISUAL DRILL VIEW ================= */}
+          {tab === 'practice' && activeDrillSource && (
+            <div className="flex flex-col gap-4 max-w-2xl mx-auto">
+              {/* Top Bar */}
+              <div className="rounded-xl bg-[#181b20] border border-zinc-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveDrillSource(null);
+                      setQuestion(null);
+                      setUserPick(null);
+                    }}
+                    className="p-1.5 rounded-md bg-[#101216] hover:bg-zinc-800 border border-zinc-800 text-zinc-300 cursor-pointer"
+                    title="Masa Seçimine Dön"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="font-semibold text-zinc-100 text-xs">{activeDrillSource.title}</span>
+                </div>
+                <div className="flex items-center gap-3 text-xs tabular-nums">
+                  <span className="text-zinc-400">
+                    Doğruluk: <strong className="text-zinc-100">%{accuracyPct}</strong> ({sessionStats.correct}/
+                    {sessionStats.total})
+                  </span>
+                  <span className="text-zinc-400">
+                    Seri: <strong className="text-emerald-400">{sessionStats.streak}</strong>
+                  </span>
+                </div>
+              </div>
+
+              {/* Visual Drill Table */}
+              <div className="rounded-2xl bg-[#101216] border border-zinc-800 p-5 flex flex-col items-center gap-5">
+                {loadingDrill || !question ? (
+                  <div className="py-14 text-zinc-500">Senaryo çözülüyor...</div>
+                ) : (
+                  <>
+                    {/* Mini Visual 6-Max Table showing Hero, Villain, Pot & Board */}
+                    <div className="relative w-full max-w-[440px] h-[185px] my-3 rounded-[96px] border-2 border-zinc-800 bg-[radial-gradient(ellipse_at_center,_#163829_0%,_#0f261c_80%)] flex flex-col items-center justify-center gap-2 px-4">
+                      {question.pot ? (
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#0c0e12]/85 border border-zinc-700 text-[11px] font-semibold text-zinc-100 tabular-nums">
+                          Pot: {question.pot}
+                          {question.to_call ? ` · Bet: ${question.to_call}` : ''}
+                        </span>
+                      ) : (
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#0c0e12]/80 border border-zinc-700 text-[10px] font-medium text-zinc-300">
+                          Preflop · 100 BB
+                        </span>
+                      )}
+
+                      {question.board && question.board.length > 0 ? (
+                        <div className="flex items-center justify-center gap-1.5">
+                          {question.board.map((c, i) => (
+                            <PlayingCard key={`${c}-${i}`} card={c} fourColor={fourColor} size="sm" />
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-zinc-300/80 text-center max-w-[260px]">
+                          {question.action_context}
+                        </div>
+                      )}
+
+                      {SEAT_LAYOUT.map(({ pos, style, hasDealer }) => {
+                        const isH = question.hero_pos === pos;
+                        const isV = question.villain_pos === pos;
+                        return (
+                          <div
+                            key={pos}
+                            style={style}
+                            className={`absolute w-11 h-11 rounded-full flex items-center justify-center text-[10px] font-bold border-2 select-none ${
+                              isH
+                                ? 'bg-[#172822] border-emerald-400 text-white'
+                                : isV
+                                ? 'bg-[#282017] border-amber-400 text-amber-200'
+                                : 'bg-[#14161a]/90 border-zinc-800 text-zinc-600'
+                            }`}
+                          >
+                            {isH && (
+                              <span className="absolute -top-2 px-1 rounded bg-emerald-500 text-zinc-950 text-[8px] font-black">
+                                SEN
+                              </span>
+                            )}
+                            {isV && !isH && (
+                              <span className="absolute -top-2 px-1 rounded bg-amber-400 text-zinc-950 text-[8px] font-black">
+                                VS
+                              </span>
+                            )}
+                            {hasDealer && (
+                              <span className="absolute -left-1.5 bottom-0 w-3.5 h-3.5 rounded-full bg-zinc-200 text-zinc-950 text-[8px] font-black flex items-center justify-center">
+                                D
+                              </span>
+                            )}
+                            {pos}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {question.board && question.board.length > 0 && (
+                      <div className="text-xs text-zinc-400 text-center">{question.action_context}</div>
+                    )}
+
+                    {/* Hero Hole Cards */}
+                    <div className="flex flex-col items-center gap-1.5">
+                      <div className="flex items-center justify-center gap-2.5">
+                        {question.hero_cards.map((c, i) => (
+                          <PlayingCard key={`${c}-${i}`} card={c} fourColor={fourColor} size="lg" />
+                        ))}
+                      </div>
+                      <span className="text-xs font-semibold text-zinc-200">
+                        {question.hand_key || question.hand_detail}
+                      </span>
+                    </div>
+
+                    {/* Action Buttons or Grading */}
+                    {userPick === null ? (
+                      <div
+                        className={`grid gap-2.5 w-full max-w-md ${
+                          question.can_call && !(question.mode !== 'preflop' && !question.facing_bet)
+                            ? 'grid-cols-3'
+                            : 'grid-cols-2'
+                        }`}
+                      >
+                        {!(question.mode !== 'preflop' && !question.facing_bet) && (
+                          <button
+                            type="button"
+                            onClick={() => submitAnswer('fold')}
+                            className="py-2.5 px-4 rounded-lg bg-[#1c1f26] hover:bg-rose-950/70 hover:border-rose-800/70 border border-zinc-800 text-zinc-200 font-semibold text-sm cursor-pointer transition"
+                          >
+                            Fold <span className="text-xs text-zinc-500 font-normal">(F)</span>
+                          </button>
+                        )}
+                        {question.can_call && (
+                          <button
+                            type="button"
+                            onClick={() => submitAnswer('call')}
+                            className="py-2.5 px-4 rounded-lg bg-[#1e3a5f] hover:bg-[#254978] border border-blue-800/60 text-zinc-100 font-semibold text-sm cursor-pointer transition"
+                          >
+                            {question.mode !== 'preflop' && !question.facing_bet
+                              ? 'Check'
+                              : question.to_call
+                              ? `Call ${question.to_call}`
+                              : 'Call'}{' '}
+                            <span className="text-xs text-blue-200/70 font-normal">(C)</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => submitAnswer('raise')}
+                          className="py-2.5 px-4 rounded-lg bg-[#195338] hover:bg-[#1f6645] border border-emerald-700/60 text-white font-semibold text-sm cursor-pointer transition"
+                        >
+                          {question.mode !== 'preflop' && !question.facing_bet
+                            ? 'Bet'
+                            : question.villain_pos
+                            ? 'Raise / 3-Bet'
+                            : 'Raise (Aç)'}{' '}
+                          <span className="text-xs text-emerald-200/75 font-normal">(R)</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="w-full max-w-md flex flex-col gap-3">
+                        {pickVerdict && (
+                          <div
+                            className={`rounded-xl px-4 py-2.5 border flex items-center gap-2 font-semibold text-xs ${
+                              pickVerdict.ok
+                                ? 'bg-emerald-950/40 border-emerald-800/60 text-emerald-300'
+                                : 'bg-rose-950/40 border-rose-800/60 text-rose-200'
+                            }`}
+                          >
+                            {pickVerdict.ok ? (
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                            ) : (
+                              <XCircle className="w-4 h-4 shrink-0" />
+                            )}
+                            <span>{pickVerdict.label}</span>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                          <div className="rounded-lg bg-[#14161a] border border-zinc-800 p-2">
+                            <div className="text-[10px] text-zinc-500">Raise / Bet</div>
+                            <div className="text-sm font-bold text-zinc-100">%{question.probs.raise}</div>
+                            {question.evs && (
+                              <div className="text-[10px] text-zinc-400">EV {question.evs.raise}</div>
+                            )}
+                          </div>
+                          <div className="rounded-lg bg-[#14161a] border border-zinc-800 p-2">
+                            <div className="text-[10px] text-zinc-500">
+                              {question.mode !== 'preflop' && !question.facing_bet ? 'Check' : 'Call'}
+                            </div>
+                            <div className="text-sm font-bold text-zinc-100">%{question.probs.call}</div>
+                            {question.evs && (
+                              <div className="text-[10px] text-zinc-400">EV {question.evs.call}</div>
+                            )}
+                          </div>
+                          <div className="rounded-lg bg-[#14161a] border border-zinc-800 p-2">
+                            <div className="text-[10px] text-zinc-500">Fold</div>
+                            <div className="text-sm font-bold text-zinc-100">%{question.probs.fold}</div>
+                            {question.evs && (
+                              <div className="text-[10px] text-zinc-400">EV {question.evs.fold}</div>
+                            )}
+                          </div>
+                        </div>
+
+                        {question.exploitability_pct !== undefined && question.exploitability_pct !== null && (
+                          <div className="text-center text-[11px] text-zinc-500 font-mono">
+                            C++20 DCFR · Exploitability %{question.exploitability_pct} pot ·{' '}
+                            {question.active_combos} kombo · {question.elapsed_ms}ms
+                          </div>
+                        )}
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => fetchNextQuestion(activeDrillSource)}
+                            className="flex-1 py-2.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            Sonraki El (Space)
+                          </button>
+                          {question.mode === 'preflop' && question.hand_key && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedSpotId(question.spot_id);
+                                setHoveredKey(question.hand_key || null);
+                                setTab('charts');
+                              }}
+                              className="px-3.5 py-2.5 rounded-lg bg-[#1c1f26] hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-medium text-xs cursor-pointer transition"
+                            >
+                              Tabloda Gör
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ================= TAB 3: 13x13 GTO CHARTS ================= */}
           {tab === 'charts' && (
             <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-5 items-start">
-              {/* Left Spot Selector */}
               <div className="flex flex-col gap-3 max-h-[68vh] overflow-y-auto pr-1">
                 {categories.map((cat) => (
                   <div key={cat} className="flex flex-col gap-1">
@@ -240,7 +879,6 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
                 ))}
               </div>
 
-              {/* Right 13x13 Interactive Matrix */}
               {chartData && (
                 <div className="flex flex-col gap-3.5">
                   <div className="rounded-xl bg-[#101216] border border-zinc-800 p-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -266,7 +904,6 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
                     </div>
                   </div>
 
-                  {/* 13x13 Grid */}
                   <div className="grid grid-cols-13 gap-[3px] select-none bg-[#0c0e12] p-2 rounded-xl border border-zinc-800">
                     {RANKS.map((_, r) =>
                       RANKS.map((__, c) => {
@@ -295,7 +932,6 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
                     )}
                   </div>
 
-                  {/* Inspected Hand + Tip + Direct Drill Shortcut */}
                   <div className="rounded-xl bg-[#101216] border border-zinc-800 p-3.5 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                       <span className="px-2.5 py-1 rounded-md bg-zinc-800 text-zinc-100 font-bold text-sm">
@@ -311,229 +947,11 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
                         </div>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDrillTarget(chartData.id);
-                        setTab('drill');
-                      }}
-                      className="px-3.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-xs cursor-pointer transition"
-                    >
-                      Bu Konumu Drill Yap →
-                    </button>
                   </div>
 
                   <p className="text-[11px] text-zinc-400 leading-relaxed px-1">{chartData.tip_tr}</p>
                 </div>
               )}
-            </div>
-          )}
-
-          {/* ================= TAB 2: INTERACTIVE DRILL ================= */}
-          {tab === 'drill' && (
-            <div className="flex flex-col gap-4 max-w-2xl mx-auto">
-              {/* Top Controls + Score */}
-              <div className="rounded-xl bg-[#101216] border border-zinc-800 p-3.5 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 flex-1 min-w-[220px]">
-                  <span className="text-zinc-400 font-medium shrink-0">Konum:</span>
-                  <select
-                    value={drillTarget}
-                    onChange={(e) => {
-                      setDrillTarget(e.target.value);
-                      setStats({ total: 0, correct: 0, streak: 0 });
-                    }}
-                    className="flex-1 bg-[#14161a] border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100"
-                  >
-                    <optgroup label="Canlı C++20 DCFR Solver">
-                      <option value="cpp_river_dcfr">River Blöf Yakalama &amp; Value (C++20 DCFR)</option>
-                    </optgroup>
-                    {categories.map((cat) => (
-                      <optgroup key={cat} label={cat}>
-                        {spots
-                          .filter((s) => s.category_label === cat)
-                          .map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.title}
-                            </option>
-                          ))}
-                      </optgroup>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="flex items-center gap-3 text-xs tabular-nums">
-                  <span className="text-zinc-400">
-                    Doğruluk: <strong className="text-zinc-100">%{accuracyPct}</strong> ({stats.correct}/{stats.total})
-                  </span>
-                  <span className="text-zinc-400">
-                    Seri: <strong className="text-emerald-400">{stats.streak}</strong>
-                  </span>
-                </div>
-              </div>
-
-              {/* Drill Card */}
-              <div className="rounded-2xl bg-[#101216] border border-zinc-800 p-6 flex flex-col items-center gap-5">
-                {loadingDrill || !question ? (
-                  <div className="py-12 text-zinc-500">El hazırlanıyor...</div>
-                ) : (
-                  <>
-                    <div className="text-center">
-                      <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-md bg-zinc-800 text-zinc-200 text-[11px] font-semibold mb-1.5">
-                        {question.hero_pos}
-                        {question.villain_pos ? ` vs ${question.villain_pos}` : ''}
-                        {question.mode === 'river' && question.pot ? ` · Pot ${question.pot}` : ''}
-                      </div>
-                      <div className="text-sm font-semibold text-zinc-100">{question.title}</div>
-                      <div className="text-xs text-zinc-400 mt-0.5">{question.action_context}</div>
-                    </div>
-
-                    {/* Board on River Drill */}
-                    {question.mode === 'river' && question.board && (
-                      <div className="flex items-center justify-center gap-2 bg-[#112a1f] border border-zinc-800 rounded-xl px-4 py-3">
-                        {question.board.map((c, i) => (
-                          <PlayingCard key={`${c}-${i}`} card={c} fourColor={fourColor} size="md" />
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Hero Cards */}
-                    <div className="flex flex-col items-center gap-2">
-                      <div className="flex items-center justify-center gap-2.5">
-                        {question.hero_cards.map((c, i) => (
-                          <PlayingCard key={`${c}-${i}`} card={c} fourColor={fourColor} size="lg" />
-                        ))}
-                      </div>
-                      <span className="text-xs font-semibold text-zinc-300">
-                        {question.hand_key || question.hand_detail}
-                      </span>
-                    </div>
-
-                    {/* Action Buttons */}
-                    {userPick === null ? (
-                      <div
-                        className={`grid gap-2.5 w-full max-w-md ${
-                          question.can_call && !(question.mode === 'river' && !question.facing_bet)
-                            ? 'grid-cols-3'
-                            : 'grid-cols-2'
-                        }`}
-                      >
-                        {!(question.mode === 'river' && !question.facing_bet) && (
-                          <button
-                            type="button"
-                            onClick={() => submitAnswer('fold')}
-                            className="py-2.5 px-4 rounded-lg bg-[#1c1f26] hover:bg-rose-950/70 hover:border-rose-800/70 border border-zinc-800 text-zinc-200 font-semibold text-sm cursor-pointer transition"
-                          >
-                            Fold <span className="text-xs text-zinc-500 font-normal">(F)</span>
-                          </button>
-                        )}
-                        {question.can_call && (
-                          <button
-                            type="button"
-                            onClick={() => submitAnswer('call')}
-                            className="py-2.5 px-4 rounded-lg bg-[#1e3a5f] hover:bg-[#254978] border border-blue-800/60 text-zinc-100 font-semibold text-sm cursor-pointer transition"
-                          >
-                            {question.mode === 'river' && !question.facing_bet
-                              ? 'Check'
-                              : question.to_call
-                              ? `Call ${question.to_call}`
-                              : 'Call'}{' '}
-                            <span className="text-xs text-blue-200/70 font-normal">(C)</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => submitAnswer('raise')}
-                          className="py-2.5 px-4 rounded-lg bg-[#195338] hover:bg-[#1f6645] border border-emerald-700/60 text-white font-semibold text-sm cursor-pointer transition"
-                        >
-                          {question.mode === 'river' && !question.facing_bet
-                            ? 'Bet'
-                            : question.villain_pos
-                            ? '3-Bet / Raise'
-                            : 'Raise (Aç)'}{' '}
-                          <span className="text-xs text-emerald-200/75 font-normal">(R)</span>
-                        </button>
-                      </div>
-                    ) : (
-                      /* Grading Feedback */
-                      <div className="w-full max-w-md flex flex-col gap-3">
-                        {pickVerdict && (
-                          <div
-                            className={`rounded-xl px-4 py-3 border flex items-center gap-2.5 font-semibold text-xs ${
-                              pickVerdict.ok
-                                ? 'bg-emerald-950/40 border-emerald-800/60 text-emerald-300'
-                                : 'bg-rose-950/40 border-rose-800/60 text-rose-200'
-                            }`}
-                          >
-                            {pickVerdict.ok ? (
-                              <CheckCircle2 className="w-4 h-4 shrink-0" />
-                            ) : (
-                              <XCircle className="w-4 h-4 shrink-0" />
-                            )}
-                            <span>{pickVerdict.label}</span>
-                          </div>
-                        )}
-
-                        <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
-                          <div className="rounded-lg bg-[#14161a] border border-zinc-800 p-2">
-                            <div className="text-[10px] text-zinc-500">Raise</div>
-                            <div className="text-sm font-bold text-zinc-100">%{question.probs.raise}</div>
-                            {question.evs && (
-                              <div className="text-[10px] text-zinc-400">EV {question.evs.raise}</div>
-                            )}
-                          </div>
-                          <div className="rounded-lg bg-[#14161a] border border-zinc-800 p-2">
-                            <div className="text-[10px] text-zinc-500">
-                              {question.mode === 'river' && !question.facing_bet ? 'Check' : 'Call'}
-                            </div>
-                            <div className="text-sm font-bold text-zinc-100">%{question.probs.call}</div>
-                            {question.evs && (
-                              <div className="text-[10px] text-zinc-400">EV {question.evs.call}</div>
-                            )}
-                          </div>
-                          <div className="rounded-lg bg-[#14161a] border border-zinc-800 p-2">
-                            <div className="text-[10px] text-zinc-500">Fold</div>
-                            <div className="text-sm font-bold text-zinc-100">%{question.probs.fold}</div>
-                            {question.evs && (
-                              <div className="text-[10px] text-zinc-400">EV {question.evs.fold}</div>
-                            )}
-                          </div>
-                        </div>
-
-                        {question.mode === 'river' && question.exploitability_pct !== undefined && (
-                          <div className="text-center text-[11px] text-zinc-500 font-mono">
-                            C++20 DCFR Solver · Exploitability %{question.exploitability_pct} pot ·{' '}
-                            {question.active_combos} kombo · {question.elapsed_ms}ms
-                          </div>
-                        )}
-
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => loadNextDrill(drillTarget)}
-                            className="flex-1 py-2.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition"
-                          >
-                            <RefreshCw className="w-3.5 h-3.5" />
-                            Sonraki El (Space)
-                          </button>
-                          {question.mode === 'preflop' && question.hand_key && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedSpotId(question.spot_id);
-                                setHoveredKey(question.hand_key || null);
-                                setTab('charts');
-                              }}
-                              className="px-3.5 py-2.5 rounded-lg bg-[#1c1f26] hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-medium text-xs cursor-pointer transition"
-                            >
-                              Tabloda Gör
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
             </div>
           )}
         </div>

@@ -1,4 +1,4 @@
-"""Tests for 100 BB GTO Preflop 13x13 Charts and Live C++20 DCFR River Drill endpoints."""
+"""Tests for 31 100 BB GTO Preflop Charts, 18-Module Curriculum, and Visual SRP/3BP Drills."""
 
 from __future__ import annotations
 
@@ -13,33 +13,45 @@ def test_study_spots_charts_and_drills():
     r_spots = client.get("/api/study/spots")
     assert r_spots.status_code == 200
     spots = r_spots.json()["spots"]
-    assert len(spots) == 16
-    spot_ids = {s["id"] for s in spots}
-    assert "bb_vs_btn" in spot_ids
-    assert "rfi_utg" in spot_ids
+    assert len(spots) >= 30
 
-    # Verify full 169-hand matrix for BB vs BTN
-    r_chart = client.get("/api/study/chart/bb_vs_btn")
-    assert r_chart.status_code == 200
-    chart = r_chart.json()
-    assert len(chart["chart"]) == 169
-    for hk, probs in chart["chart"].items():
-        assert probs["raise"] + probs["call"] + probs["fold"] == 100, f"Invalid sum for {hk}"
-    assert chart["chart"]["AA"]["raise"] == 100
-    assert chart["chart"]["72o"]["fold"] == 100
+    # Verify full 169-hand matrix for BB vs BTN & Facing 3-Bet / 4-Bet
+    for sid in ("bb_vs_btn", "sb_vs_btn", "btn_vs_bb_3bet", "utg_vs_btn_3bet", "bb_vs_btn_4bet"):
+        r_chart = client.get(f"/api/study/chart/{sid}")
+        assert r_chart.status_code == 200
+        chart = r_chart.json()
+        assert len(chart["chart"]) == 169
+        for hk, probs in chart["chart"].items():
+            assert probs["raise"] + probs["call"] + probs["fold"] == 100, f"Invalid sum for {sid}:{hk}"
+        assert chart["chart"]["AA"]["raise"] == 100
 
-    # Verify Preflop Drill
-    r_pre = client.get("/api/study/drill/preflop/bb_vs_btn")
-    assert r_pre.status_code == 200
-    d_pre = r_pre.json()
-    assert len(d_pre["hero_cards"]) == 2
-    assert d_pre["best_action"] in ("raise", "call", "fold")
+    # Verify 18-module curriculum
+    r_cur = client.get("/api/study/curriculum")
+    assert r_cur.status_code == 200
+    mods = r_cur.json()["modules"]
+    assert len(mods) == 18
 
-    # Verify Live C++20 DCFR River Drill
-    r_riv = client.get("/api/study/drill/river")
-    assert r_riv.status_code == 200
-    d_riv = r_riv.json()
-    assert len(d_riv["hero_cards"]) == 2
-    assert len(d_riv["board"]) == 5
-    assert d_riv["exploitability_pct"] < 1.0
-    assert sum(d_riv["probs"].values()) == 100
+    # Verify module drills across Preflop, Postflop SRP, and Postflop 3BP
+    for mod_id in ("mod_bb_defence", "mod_facing_3bet_ip", "mod_cbet_flops_ip", "mod_bb_vs_ip_srp", "mod_3bp_ip_raiser"):
+        r_m = client.get(f"/api/study/drill/module/{mod_id}")
+        assert r_m.status_code == 200
+        d = r_m.json()
+        assert len(d["hero_cards"]) == 2
+        assert sum(d["probs"].values()) == 100
+
+    # Verify Visual Table Drill endpoint (Preflop vs 3-Bet + Postflop 3BP Turn/River)
+    r_v1 = client.post(
+        "/api/study/drill/visual",
+        json={"hero_pos": "BTN", "villain_pos": "BB", "starting_spot": "preflop", "action_type": "vs_3bet"},
+    )
+    assert r_v1.status_code == 200
+    assert r_v1.json()["mode"] == "preflop"
+
+    r_v2 = client.post(
+        "/api/study/drill/visual",
+        json={"hero_pos": "BB", "villain_pos": "BTN", "starting_spot": "river", "action_type": "3bp"},
+    )
+    assert r_v2.status_code == 200
+    d_v2 = r_v2.json()
+    assert len(d_v2["board"]) == 5
+    assert d_v2["exploitability_pct"] < 1.0

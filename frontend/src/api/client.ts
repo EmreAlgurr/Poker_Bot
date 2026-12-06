@@ -5,6 +5,7 @@ import type {
   ChatMessage,
   CoachAdvice,
   CoachChatResponse,
+  CurriculumModule,
   GameResponse,
   HistoryDetail,
   HistorySummary,
@@ -151,9 +152,24 @@ export const api = {
 
   getStudySpots: () => request<{ spots: StudySpotSummary[] }>('/api/study/spots'),
 
+  getStudyCurriculum: () => request<{ modules: CurriculumModule[] }>('/api/study/curriculum'),
+
   getStudyChart: (spotId: string) => request<StudyChartData>(`/api/study/chart/${spotId}`),
 
   getPreflopDrill: (spotId: string) => request<StudyDrillQuestion>(`/api/study/drill/preflop/${spotId}`),
+
+  getModuleDrill: (moduleId: string) => request<StudyDrillQuestion>(`/api/study/drill/module/${moduleId}`),
+
+  getVisualDrill: (cfg: {
+    hero_pos: string;
+    villain_pos: string | null;
+    starting_spot: string;
+    action_type: string;
+  }) =>
+    request<StudyDrillQuestion>('/api/study/drill/visual', {
+      method: 'POST',
+      body: JSON.stringify(cfg),
+    }),
 
   getRiverDrill: () => request<StudyDrillQuestion>('/api/study/drill/river'),
 };

@@ -8,7 +8,13 @@ from typing import Any, Dict, List, Optional, Tuple
 from poker_engine.cards import RANKS, SUITS, canonical_hand_key, cards_to_strs
 from poker_engine.evaluator import evaluate_with_description
 
-from .cpp_bridge import cpp_solve_postflop_subgame, is_cpp_available
+from .cpp_bridge import (
+    cpp_estimate_equity,
+    cpp_fast_postflop_bucket,
+    cpp_solve_postflop_subgame,
+    is_cpp_available,
+)
+from .mccfr import BlueprintLookup
 
 # 13x13 matrix order: A, K, Q, J, T, 9, 8, 7, 6, 5, 4, 3, 2
 RANK_ORDER = "AKQJT98765432"
@@ -360,7 +366,259 @@ STUDY_SPOTS: List[Dict[str, Any]] = [
             raise_mix_fold="66-55, A8s, A3s, K9s, Q9s, 98s, 87s, QJo",
         ),
     },
-    # --- 4. 1v1 Heads-Up (100 BB) ---
+    {
+        "id": "sb_vs_co",
+        "category": "sb_defense",
+        "category_label": "Small Blind Savunması",
+        "title": "SB vs CO Açılış (3-Bet/Fold)",
+        "hero_pos": "SB",
+        "villain_pos": "CO",
+        "action_context": "CO 2.5 BB açtı, BTN fold etti. Sıra SB'de (3-Bet veya Fold).",
+        "tip_tr": "CO'ya karşı SB'de ~%13 saf 3-Bet/Fold oynanır. Güçlü lineer değer elleri + seçili suited wheel/connector blöfleri kullanılır.",
+        "can_call": False,
+        "chart": _build_chart(
+            raise_pure="AA-88, AKs-ATs, A5s-A4s, KQs-KTs, QJs-QTs, JTs, AKo-AJo, KQo",
+            raise_mix_fold="77, A9s, T9s, 98s, ATo, KJo",
+        ),
+    },
+    {
+        "id": "sb_vs_hj",
+        "category": "sb_defense",
+        "category_label": "Small Blind Savunması",
+        "title": "SB vs HJ Açılış (3-Bet/Fold)",
+        "hero_pos": "SB",
+        "villain_pos": "HJ",
+        "action_context": "HJ 2.5 BB açtı, CO & BTN fold etti. Sıra SB'de.",
+        "tip_tr": "HJ aralığı güçlü olduğu için SB'de ~%10.5 sıkı 3-bet aralığı ile devam edilir; offsuit AJo/KQo sınır ellerdir.",
+        "can_call": False,
+        "chart": _build_chart(
+            raise_pure="AA-99, AKs-AJs, KQs-KJs, QJs, AKo-AQo",
+            raise_mix_fold="88, ATs, A5s, KTs, QTs, JTs, AJo, KQo",
+        ),
+    },
+    {
+        "id": "sb_vs_utg",
+        "category": "sb_defense",
+        "category_label": "Small Blind Savunması",
+        "title": "SB vs UTG Açılış (3-Bet/Fold)",
+        "hero_pos": "SB",
+        "villain_pos": "UTG",
+        "action_context": "UTG 2.5 BB açtı, herkes fold etti. Sıra SB'de.",
+        "tip_tr": "UTG'ye karşı OOP oynanacağı için SB'de sadece en güçlü ~%7–8 aralıkla (TT+, AQs+, AKo, A5s) 3-bet yapılır.",
+        "can_call": False,
+        "chart": _build_chart(
+            raise_pure="AA-TT, AKs-AQs, KQs, AKo",
+            raise_mix_fold="99, AJs, A5s, KJs, QJs, AQo",
+        ),
+    },
+    {
+        "id": "btn_vs_utg",
+        "category": "three_bet",
+        "category_label": "3-Bet & Pozisyon",
+        "title": "BTN vs UTG Açılış",
+        "hero_pos": "BTN",
+        "villain_pos": "UTG",
+        "action_context": "UTG 2.5 BB açtı, HJ & CO fold etti. Sıra BTN'de.",
+        "tip_tr": "BTN'de olsan da UTG aralığı çok sıkı. Polarize 3-bet (QQ+, AK, A5s) ve orta/yüksek çift + suited Broadway call ile disiplinli oynanır.",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-QQ, AKs, AKo",
+            raise_mix_call="JJ, AQs, KQs, A5s-A4s",
+            call_pure="TT-66, AJs-ATs, KJs, QJs, JTs, T9s, 98s",
+            call_mix_fold="55-44, KTs, QTs, 87s, 76s, AQo",
+        ),
+    },
+    {
+        "id": "co_vs_hj",
+        "category": "three_bet",
+        "category_label": "3-Bet & Pozisyon",
+        "title": "CO vs HJ Açılış",
+        "hero_pos": "CO",
+        "villain_pos": "HJ",
+        "action_context": "HJ 2.5 BB açtı. Sıra CO'da.",
+        "tip_tr": "CO'da HJ'ye karşı arkada BTN hâlâ varken çoğunlukla 3-bet odaklı (~%9) ve seçili pocket pair/suited Broadway call ile oynanır.",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-JJ, AKs-AQs, AKo",
+            raise_mix_call="TT, AJs, KQs, A5s, AQo",
+            call_pure="99-66, ATs, KJs, QJs, JTs",
+            call_mix_fold="55, KTs, QTs, T9s, 98s, KQo",
+        ),
+    },
+    {
+        "id": "hj_vs_utg",
+        "category": "three_bet",
+        "category_label": "3-Bet & Pozisyon",
+        "title": "HJ vs UTG Açılış",
+        "hero_pos": "HJ",
+        "villain_pos": "UTG",
+        "action_context": "UTG 2.5 BB açtı. Sıra HJ'de.",
+        "tip_tr": "Arkada 4 oyuncu olduğu için HJ vs UTG en sıkı spotlardan biridir (~%10 devam); dominasyon riski taşıyan offsuit eller atılır.",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-QQ, AKs, AKo",
+            raise_mix_call="JJ, AQs, A5s",
+            call_pure="TT-77, AJs, KQs, KJs, QJs, JTs",
+            call_mix_fold="66, ATs, T9s, AQo",
+        ),
+    },
+    # --- 4. 3-Bet'e Karşı IP (Facing 3-Bets IP) ---
+    {
+        "id": "btn_vs_bb_3bet",
+        "category": "facing_3bet_ip",
+        "category_label": "3-Bet'e Karşı (IP)",
+        "title": "BTN Açılış → BB 3-Bet'ine Karşı (IP)",
+        "hero_pos": "BTN",
+        "villain_pos": "BB",
+        "action_context": "BTN'den 2.5 BB açtın, BB 10 BB'ye 3-Bet yaptı. Postflop IP olacaksın.",
+        "tip_tr": "BTN vs BB 3-bet'te IP avantajı sende olduğu için geniş savunma yapılır: QQ+, AK + A5s/A4s/KJo 4-bet, orta çiftler ve suited Broadway/connector'lar call.",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-QQ, AKs, AKo",
+            raise_mix_call="JJ, AQs, A5s-A4s, KQs, AQo, KQo",
+            call_pure="TT-55, AJs-A8s, KJs-K9s, QJs-Q9s, JTs-J9s, T9s, 98s, 87s, 76s, AJo",
+            call_mix_fold="44-33, A7s-A6s, A3s-A2s, K8s, Q8s, T8s, 65s, ATo, KJo",
+        ),
+    },
+    {
+        "id": "btn_vs_sb_3bet",
+        "category": "facing_3bet_ip",
+        "category_label": "3-Bet'e Karşı (IP)",
+        "title": "BTN Açılış → SB 3-Bet'ine Karşı (IP)",
+        "hero_pos": "BTN",
+        "villain_pos": "SB",
+        "action_context": "BTN'den 2.5 BB açtın, SB 10 BB'ye 3-Bet yaptı. Postflop IP olacaksın.",
+        "tip_tr": "SB 3-bet aralığı lineer ve güçlü olduğu için BB'ye göre biraz daha sıkı savunulur; düşük offsuit eller kolayca fold edilir.",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-QQ, AKs, AKo",
+            raise_mix_call="JJ, AQs, A5s, AQo",
+            call_pure="TT-66, AJs-A9s, KQs-KTs, QJs-QTs, JTs, T9s, 98s, 87s, AJo, KQo",
+            call_mix_fold="55-44, A8s, A4s, K9s, Q9s, J9s, 76s, 65s",
+        ),
+    },
+    {
+        "id": "co_vs_bb_3bet",
+        "category": "facing_3bet_ip",
+        "category_label": "3-Bet'e Karşı (IP)",
+        "title": "CO Açılış → BB 3-Bet'ine Karşı (IP)",
+        "hero_pos": "CO",
+        "villain_pos": "BB",
+        "action_context": "CO'dan 2.5 BB açtın, BB 10 BB'ye 3-Bet yaptı. Postflop IP olacaksın.",
+        "tip_tr": "CO aralığı BTN'den daha güçlü olduğundan 4-bet değeri JJ+/AK, call aralığı ise TT-66 ve güçlü suited Broadway/connector'lardır.",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-QQ, AKs, AKo",
+            raise_mix_call="JJ, AQs, A5s, AQo",
+            call_pure="TT-66, AJs-ATs, KQs-KTs, QJs-QTs, JTs, T9s, 98s",
+            call_mix_fold="55, A9s, A4s, K9s, 87s, 76s, AJo, KQo",
+        ),
+    },
+    # --- 5. 3-Bet'e Karşı OOP (Facing 3-Bets OOP) ---
+    {
+        "id": "utg_vs_btn_3bet",
+        "category": "facing_3bet_oop",
+        "category_label": "3-Bet'e Karşı (OOP)",
+        "title": "UTG Açılış → BTN 3-Bet'ine Karşı (OOP)",
+        "hero_pos": "UTG",
+        "villain_pos": "BTN",
+        "action_context": "UTG'den 2.5 BB açtın, BTN 7.5 BB'ye 3-Bet yaptı. Postflop OOP olacaksın.",
+        "tip_tr": "OOP 3-bet potlar en zor spotlardır. Zayıf offsuit eller (AJo, KQo) çoğunlukla fold edilir; KK+/AKs/A5s 4-bet, QQ-99 ve AQs/KQs call edilir.",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-KK, AKs, AKo",
+            raise_mix_call="QQ, A5s, AQs",
+            call_pure="JJ-88, AJs, KQs, KJs, QJs, JTs",
+            call_mix_fold="77-66, ATs, KTs, T9s, AQo",
+        ),
+    },
+    {
+        "id": "hj_vs_btn_3bet",
+        "category": "facing_3bet_oop",
+        "category_label": "3-Bet'e Karşı (OOP)",
+        "title": "HJ Açılış → BTN 3-Bet'ine Karşı (OOP)",
+        "hero_pos": "HJ",
+        "villain_pos": "BTN",
+        "action_context": "HJ'den 2.5 BB açtın, BTN 7.5 BB'ye 3-Bet yaptı. Postflop OOP olacaksın.",
+        "tip_tr": "OOP oynayacağın için flat call aralığını güçlü suited Broadway ve 88-JJ ile sınırlı tut; QQ+/AK/A5s ile 4-bet yap.",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-QQ, AKs, AKo",
+            raise_mix_call="JJ, AQs, A5s-A4s, AQo",
+            call_pure="TT-77, AJs-ATs, KQs-KTs, QJs, JTs, T9s",
+            call_mix_fold="66, QTs, 98s, 87s, KQo",
+        ),
+    },
+    {
+        "id": "co_vs_btn_3bet",
+        "category": "facing_3bet_oop",
+        "category_label": "3-Bet'e Karşı (OOP)",
+        "title": "CO Açılış → BTN 3-Bet'ine Karşı (OOP)",
+        "hero_pos": "CO",
+        "villain_pos": "BTN",
+        "action_context": "CO'dan 2.5 BB açtın, BTN 7.5 BB'ye 3-Bet yaptı. Postflop OOP olacaksın.",
+        "tip_tr": "BTN, CO'ya karşı oldukça sık 3-bet yaptığı için CO OOP'ta 4-bet frekansını artırır (QQ+, AK, AQs, A5s-A4s, KQo blöf).",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-QQ, AKs, AKo",
+            raise_mix_call="JJ, AQs, A5s-A4s, KQs, AQo, KQo",
+            call_pure="TT-66, AJs-ATs, KJs-KTs, QJs-QTs, JTs, T9s, 98s",
+            call_mix_fold="55, A9s, 87s, 76s, AJo",
+        ),
+    },
+    # --- 6. 4-Bet'e Karşı (Facing 4-Bets) ---
+    {
+        "id": "bb_vs_btn_4bet",
+        "category": "facing_4bet",
+        "category_label": "4-Bet'e Karşı",
+        "title": "BB 3-Bet → BTN 4-Bet'ine Karşı",
+        "hero_pos": "BB",
+        "villain_pos": "BTN",
+        "action_context": "BB'den 10 BB 3-Bet yaptın, BTN 23 BB'ye 4-Bet yaptı. (5-Bet Jam / Call / Fold).",
+        "tip_tr": "4-Bet'e karşı SPR çok düşüktür. KK+/AKs ile 5-Bet Jam, QQ/JJ/AQs/KQs ile yüksek oranlı Call veya Jam, çoğu 3-bet blöfü (K5s, Q6s) net Fold edilir.",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-KK, AKs",
+            raise_mix_call="QQ, AKo, A5s",
+            call_pure="JJ-TT, AQs, AJs, KQs",
+            call_mix_fold="99, ATs, KJs, QJs, A4s, AQo",
+        ),
+    },
+    {
+        "id": "sb_vs_btn_4bet",
+        "category": "facing_4bet",
+        "category_label": "4-Bet'e Karşı",
+        "title": "SB 3-Bet → BTN 4-Bet'ine Karşı",
+        "hero_pos": "SB",
+        "villain_pos": "BTN",
+        "action_context": "SB'den 10 BB 3-Bet yaptın, BTN 23 BB'ye 4-Bet yaptı. (5-Bet Jam / Call / Fold).",
+        "tip_tr": "OOP 4-bet potlarda call etmek zordur; bu yüzden KK+/AKs/QQ/AKo ile 5-Bet Jam ağırlıklı, JJ-TT ve AQs/KQs ile seçili call oynanır.",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-KK, AKs, AKo",
+            raise_mix_call="QQ, JJ, A5s",
+            call_pure="TT, AQs, KQs",
+            call_mix_fold="99, AJs, KJs, QJs, AQo",
+        ),
+    },
+    {
+        "id": "btn_vs_co_4bet",
+        "category": "facing_4bet",
+        "category_label": "4-Bet'e Karşı",
+        "title": "BTN 3-Bet → CO 4-Bet'ine Karşı",
+        "hero_pos": "BTN",
+        "villain_pos": "CO",
+        "action_context": "BTN'den 7.5 BB 3-Bet yaptın, CO 21 BB'ye 4-Bet yaptı. (IP 5-Bet / Call / Fold).",
+        "tip_tr": "IP avantajın olduğu için 4-bet'e karşı QQ-99, AQs-AJs, KQs ile call etmek OOP'tan çok daha kârlıdır; AA-KK/AKs 5-Bet Jam yapılır.",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-KK, AKs",
+            raise_mix_call="QQ, AKo, A5s",
+            call_pure="JJ-99, AQs, AJs, KQs, QJs",
+            call_mix_fold="88, ATs, KJs, JTs, AQo",
+        ),
+    },
+    # --- 7. 1v1 Heads-Up (100 BB) ---
     {
         "id": "hu_btn_open",
         "category": "heads_up",
@@ -628,3 +886,545 @@ def generate_river_drill(seed: Optional[int] = None) -> Dict[str, Any]:
         "active_combos": res["active_combos"],
         "elapsed_ms": res["elapsed_ms"],
     }
+
+
+
+# ================= 18-MODULE STRUCTURED CURRICULUM (GTO WIZARD STYLE) =================
+STUDY_CURRICULUM: List[Dict[str, Any]] = [
+    # --- Preflop (1..8) ---
+    {
+        "num": 1,
+        "id": "mod_rfi",
+        "section": "Preflop",
+        "title": "İlk Açılış (RFI)",
+        "subtitle": "UTG, HJ, CO, BTN ve SB'den 100 BB açılış aralıkları",
+        "kind": "preflop",
+        "spot_ids": ["rfi_utg", "rfi_hj", "rfi_co", "rfi_btn", "rfi_sb"],
+        "default_hero": "BTN",
+        "default_villain": None,
+        "action_type": "rfi",
+    },
+    {
+        "num": 2,
+        "id": "mod_bb_defence",
+        "section": "Preflop",
+        "title": "BB Savunması (BB Defence)",
+        "subtitle": "UTG, HJ, CO ve BTN açılışlarına karşı BB Call / 3-Bet / Fold",
+        "kind": "preflop",
+        "spot_ids": ["bb_vs_utg", "bb_vs_hj", "bb_vs_co", "bb_vs_btn"],
+        "default_hero": "BB",
+        "default_villain": "BTN",
+        "action_type": "vs_open",
+    },
+    {
+        "num": 3,
+        "id": "mod_sb_defence",
+        "section": "Preflop",
+        "title": "SB Savunması (SB Defence)",
+        "subtitle": "UTG, HJ, CO ve BTN açılışlarına karşı SB 3-Bet veya Fold",
+        "kind": "preflop",
+        "spot_ids": ["sb_vs_utg", "sb_vs_hj", "sb_vs_co", "sb_vs_btn"],
+        "default_hero": "SB",
+        "default_villain": "BTN",
+        "action_type": "vs_open",
+    },
+    {
+        "num": 4,
+        "id": "mod_btn_vs_rfi",
+        "section": "Preflop",
+        "title": "BTN vs RFI",
+        "subtitle": "UTG, HJ ve CO açılışlarına karşı Button'dan 3-Bet / Call",
+        "kind": "preflop",
+        "spot_ids": ["btn_vs_utg", "btn_vs_hj", "btn_vs_co"],
+        "default_hero": "BTN",
+        "default_villain": "CO",
+        "action_type": "vs_open",
+    },
+    {
+        "num": 5,
+        "id": "mod_bvb_preflop",
+        "section": "Preflop",
+        "title": "Blind vs Blind Preflop",
+        "subtitle": "SB açılışı ve BB vs SB geniş savunma / 3-Bet dengesi",
+        "kind": "preflop",
+        "spot_ids": ["rfi_sb", "bb_vs_sb"],
+        "default_hero": "BB",
+        "default_villain": "SB",
+        "action_type": "vs_open",
+    },
+    {
+        "num": 6,
+        "id": "mod_facing_3bet_ip",
+        "section": "Preflop",
+        "title": "3-Bet'e Karşı IP (Facing 3-Bets IP)",
+        "subtitle": "BTN/CO açılışı sonrası SB/BB 3-Bet'ine karşı pozisyonlu savunma",
+        "kind": "preflop",
+        "spot_ids": ["btn_vs_bb_3bet", "btn_vs_sb_3bet", "co_vs_bb_3bet"],
+        "default_hero": "BTN",
+        "default_villain": "BB",
+        "action_type": "vs_3bet",
+    },
+    {
+        "num": 7,
+        "id": "mod_facing_3bet_oop",
+        "section": "Preflop",
+        "title": "3-Bet'e Karşı OOP (Facing 3-Bets OOP)",
+        "subtitle": "UTG/HJ/CO açılışı sonrası BTN 3-Bet'ine karşı pozisyonsuz savunma",
+        "kind": "preflop",
+        "spot_ids": ["utg_vs_btn_3bet", "hj_vs_btn_3bet", "co_vs_btn_3bet"],
+        "default_hero": "CO",
+        "default_villain": "BTN",
+        "action_type": "vs_3bet",
+    },
+    {
+        "num": 8,
+        "id": "mod_facing_4bet",
+        "section": "Preflop",
+        "title": "4-Bet'e Karşı (Facing 4-Bets)",
+        "subtitle": "3-Bet sonrası 4-Bet karşısında 5-Bet Jam / Call / Fold kararları",
+        "kind": "preflop",
+        "spot_ids": ["bb_vs_btn_4bet", "sb_vs_btn_4bet", "btn_vs_co_4bet"],
+        "default_hero": "BB",
+        "default_villain": "BTN",
+        "action_type": "vs_4bet",
+    },
+    # --- Postflop SRP (9..14) ---
+    {
+        "num": 9,
+        "id": "mod_cbet_flops_ip",
+        "section": "Postflop SRP",
+        "title": "C-Betting Flops IP (SRP)",
+        "subtitle": "BTN/CO açılışından sonra BB check'ine karşı Flop C-Bet kararları",
+        "kind": "postflop",
+        "pot_type": "srp",
+        "streets": ["flop"],
+        "hero_role": "ip_pfr",
+        "default_hero": "BTN",
+        "default_villain": "BB",
+        "facing_bet_prob": 0.0,
+    },
+    {
+        "num": 10,
+        "id": "mod_ip_vs_bb_srp",
+        "section": "Postflop SRP",
+        "title": "IP vs BB (SRP)",
+        "subtitle": "Single Raised Pot'ta BTN/CO IP olarak Flop, Turn ve River kararları",
+        "kind": "postflop",
+        "pot_type": "srp",
+        "streets": ["flop", "turn", "river"],
+        "hero_role": "ip_pfr",
+        "default_hero": "BTN",
+        "default_villain": "BB",
+        "facing_bet_prob": 0.35,
+    },
+    {
+        "num": 11,
+        "id": "mod_bb_vs_ip_srp",
+        "section": "Postflop SRP",
+        "title": "BB vs IP (SRP)",
+        "subtitle": "BB'de call ettikten sonra IP'nin C-Bet ve Turn/River bahislerine savunma",
+        "kind": "postflop",
+        "pot_type": "srp",
+        "streets": ["flop", "turn", "river"],
+        "hero_role": "oop_caller",
+        "default_hero": "BB",
+        "default_villain": "BTN",
+        "facing_bet_prob": 0.70,
+    },
+    {
+        "num": 12,
+        "id": "mod_bvb_srp",
+        "section": "Postflop SRP",
+        "title": "Blind vs Blind (SRP)",
+        "subtitle": "SB vs BB geniş aralıklı Single Raised Pot postflop oyunu",
+        "kind": "postflop",
+        "pot_type": "srp",
+        "streets": ["flop", "turn", "river"],
+        "hero_role": "bvb",
+        "default_hero": "BB",
+        "default_villain": "SB",
+        "facing_bet_prob": 0.55,
+    },
+    {
+        "num": 13,
+        "id": "mod_vs_cold_callers_oop",
+        "section": "Postflop SRP",
+        "title": "Playing vs Cold-Callers OOP",
+        "subtitle": "UTG/CO açılışına BTN call ettikten sonra OOP postflop oyunu",
+        "kind": "postflop",
+        "pot_type": "srp",
+        "streets": ["flop", "turn", "river"],
+        "hero_role": "oop_pfr",
+        "default_hero": "CO",
+        "default_villain": "BTN",
+        "facing_bet_prob": 0.30,
+    },
+    {
+        "num": 14,
+        "id": "mod_random_srp",
+        "section": "Postflop SRP",
+        "title": "Random SRP",
+        "subtitle": "Tüm pozisyon ve sokaklardan karışık Single Raised Pot antrenmanı",
+        "kind": "postflop",
+        "pot_type": "srp",
+        "streets": ["flop", "turn", "river"],
+        "hero_role": "random",
+        "default_hero": "BTN",
+        "default_villain": "BB",
+        "facing_bet_prob": 0.50,
+    },
+    # --- Postflop 3BP (15..18) ---
+    {
+        "num": 15,
+        "id": "mod_3bp_oop_caller",
+        "section": "Postflop 3BP",
+        "title": "3BP OOP as Preflop Caller",
+        "subtitle": "3-Bet'i OOP call ettikten sonra (CO vs BTN) düşük SPR postflop savunması",
+        "kind": "postflop",
+        "pot_type": "3bp",
+        "streets": ["flop", "turn", "river"],
+        "hero_role": "oop_caller",
+        "default_hero": "CO",
+        "default_villain": "BTN",
+        "facing_bet_prob": 0.65,
+    },
+    {
+        "num": 16,
+        "id": "mod_3bp_oop_raiser",
+        "section": "Postflop 3BP",
+        "title": "3BP OOP as Preflop Raiser",
+        "subtitle": "SB/BB'den 3-Bet yaptıktan sonra IP call'a karşı OOP agresyonu",
+        "kind": "postflop",
+        "pot_type": "3bp",
+        "streets": ["flop", "turn", "river"],
+        "hero_role": "oop_pfr",
+        "default_hero": "BB",
+        "default_villain": "BTN",
+        "facing_bet_prob": 0.25,
+    },
+    {
+        "num": 17,
+        "id": "mod_3bp_ip_caller",
+        "section": "Postflop 3BP",
+        "title": "3BP IP as Preflop Caller",
+        "subtitle": "BTN'den SB/BB 3-Bet'ini IP call ettikten sonra postflop kontrolü",
+        "kind": "postflop",
+        "pot_type": "3bp",
+        "streets": ["flop", "turn", "river"],
+        "hero_role": "ip_caller",
+        "default_hero": "BTN",
+        "default_villain": "BB",
+        "facing_bet_prob": 0.60,
+    },
+    {
+        "num": 18,
+        "id": "mod_3bp_ip_raiser",
+        "section": "Postflop 3BP",
+        "title": "3BP IP as Preflop Raiser",
+        "subtitle": "BTN'den CO/HJ'ye 3-Bet yaptıktan sonra IP C-Bet & Turn/River baskısı",
+        "kind": "postflop",
+        "pot_type": "3bp",
+        "streets": ["flop", "turn", "river"],
+        "hero_role": "ip_pfr",
+        "default_hero": "BTN",
+        "default_villain": "CO",
+        "facing_bet_prob": 0.20,
+    },
+]
+
+CURRICULUM_BY_ID: Dict[str, Dict[str, Any]] = {m["id"]: m for m in STUDY_CURRICULUM}
+
+_POS_ORDER_POSTFLOP = {"SB": 0, "BB": 1, "UTG": 2, "HJ": 3, "CO": 4, "BTN": 5}
+
+
+def list_curriculum() -> List[Dict[str, Any]]:
+    return [
+        {
+            "num": m["num"],
+            "id": m["id"],
+            "section": m["section"],
+            "title": m["title"],
+            "subtitle": m["subtitle"],
+            "kind": m["kind"],
+            "spot_ids": m.get("spot_ids", []),
+            "default_hero": m["default_hero"],
+            "default_villain": m["default_villain"],
+        }
+        for m in STUDY_CURRICULUM
+    ]
+
+
+def _pick_ranges_for_postflop(
+    hero_pos: str, villain_pos: str, pot_type: str, hero_is_pfr: bool
+) -> Tuple[Dict[str, Dict[str, int]], str, Dict[str, Dict[str, int]], str]:
+    """Return (hero_chart, hero_mode, villain_chart, villain_mode) matching the preflop history."""
+    if pot_type == "3bp":
+        if hero_is_pfr:
+            # Hero 3-bet, Villain called 3-bet
+            h_id = "bb_vs_btn" if hero_pos in ("BB", "SB") else "btn_vs_co"
+            v_id = "btn_vs_bb_3bet" if villain_pos == "BTN" else "co_vs_btn_3bet"
+            return STUDY_SPOTS_BY_ID[h_id]["chart"], "raise", STUDY_SPOTS_BY_ID[v_id]["chart"], "continue"
+        else:
+            # Villain 3-bet, Hero called 3-bet
+            h_id = "btn_vs_bb_3bet" if hero_pos == "BTN" else "co_vs_btn_3bet"
+            v_id = "bb_vs_btn" if villain_pos in ("BB", "SB") else "btn_vs_co"
+            return STUDY_SPOTS_BY_ID[h_id]["chart"], "continue", STUDY_SPOTS_BY_ID[v_id]["chart"], "raise"
+
+    # Single Raised Pot (SRP)
+    pfr_pos = hero_pos if hero_is_pfr else villain_pos
+    rfi_id = f"rfi_{pfr_pos.lower()}" if f"rfi_{pfr_pos.lower()}" in STUDY_SPOTS_BY_ID else "rfi_btn"
+    caller_pos = villain_pos if hero_is_pfr else hero_pos
+    def_id = f"{caller_pos.lower()}_vs_{pfr_pos.lower()}"
+    if def_id not in STUDY_SPOTS_BY_ID:
+        def_id = "bb_vs_btn" if caller_pos == "BB" else "btn_vs_co"
+
+    if hero_is_pfr:
+        return STUDY_SPOTS_BY_ID[rfi_id]["chart"], "raise", STUDY_SPOTS_BY_ID[def_id]["chart"], "continue"
+    return STUDY_SPOTS_BY_ID[def_id]["chart"], "continue", STUDY_SPOTS_BY_ID[rfi_id]["chart"], "raise"
+
+
+def generate_postflop_drill(
+    blueprint: BlueprintLookup,
+    module_id: Optional[str] = None,
+    hero_pos: Optional[str] = None,
+    villain_pos: Optional[str] = None,
+    pot_type: str = "srp",
+    street: Optional[str] = None,
+    seed: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Generate a Postflop (Flop/Turn/River) SRP or 3BP drill solved with C++20 DCFR / Blueprint."""
+    rng = random.Random(seed)
+    mod = CURRICULUM_BY_ID.get(module_id or "")
+
+    if mod and mod["kind"] == "postflop":
+        pot_type = mod["pot_type"]
+        role = mod["hero_role"]
+        if role == "random":
+            pair = rng.choice([("BTN", "BB", True), ("BB", "BTN", False), ("CO", "BB", True), ("BB", "SB", False)])
+            h_pos, v_pos, hero_is_pfr = pair
+        elif role == "bvb":
+            if rng.random() < 0.5:
+                h_pos, v_pos, hero_is_pfr = "BB", "SB", False
+            else:
+                h_pos, v_pos, hero_is_pfr = "SB", "BB", True
+        else:
+            h_pos = hero_pos or mod["default_hero"]
+            v_pos = villain_pos or mod["default_villain"]
+            hero_is_pfr = role in ("ip_pfr", "oop_pfr")
+        chosen_street = street or rng.choice(mod["streets"])
+        facing_bet = rng.random() < mod.get("facing_bet_prob", 0.5)
+        title = mod["title"]
+    else:
+        h_pos = hero_pos or "BTN"
+        v_pos = villain_pos or ("BB" if h_pos != "BB" else "BTN")
+        hero_is_pfr = _POS_ORDER_POSTFLOP.get(h_pos, 5) > _POS_ORDER_POSTFLOP.get(v_pos, 1)
+        chosen_street = street or rng.choice(["flop", "turn", "river"])
+        facing_bet = rng.random() < 0.5
+        title = f"{h_pos} vs {v_pos} · {'3-Bet Pot' if pot_type == '3bp' else 'SRP'} ({chosen_street.title()})"
+
+    hero_is_ip = _POS_ORDER_POSTFLOP.get(h_pos, 0) > _POS_ORDER_POSTFLOP.get(v_pos, 0)
+    board_len = {"flop": 3, "turn": 4, "river": 5}.get(chosen_street, 5)
+
+    h_chart, h_mode, v_chart, v_mode = _pick_ranges_for_postflop(h_pos, v_pos, pot_type, hero_is_pfr)
+    h_range_full = _range_from_chart_for_1326(h_chart, mode=h_mode)
+    v_range_full = _range_from_chart_for_1326(v_chart, mode=v_mode)
+
+    # Realistic 100 BB pot & stack sizes (1 BB = 10 chips, starting stack = 1000)
+    if pot_type == "3bp":
+        base_pot = {"flop": 205, "turn": 340, "river": 520}[chosen_street]
+        eff_stack = {"flop": 900, "turn": 760, "river": 580}[chosen_street]
+    else:
+        base_pot = {"flop": 55, "turn": 115, "river": 210}[chosen_street]
+        eff_stack = {"flop": 975, "turn": 910, "river": 815}[chosen_street]
+
+    to_call = int(round(base_pot * rng.choice([0.33, 0.66, 0.75]))) if facing_bet else 0
+    to_call = min(to_call, eff_stack)
+    total_pot = base_pot + to_call
+
+    deck = list(range(52))
+    hero: List[int] = []
+    board: List[int] = []
+    for _ in range(40):
+        sample = rng.sample(deck, 2 + board_len)
+        h, b = sample[:2], sample[2:]
+        hk = canonical_hand_key(h[0], h[1])
+        v = h_chart.get(hk, {"raise": 0, "call": 0, "fold": 100})
+        score = v["raise"] if h_mode == "raise" else (v["raise"] + v["call"])
+        if score >= 50:
+            hero, board = h, b
+            break
+    if not hero:
+        sample = rng.sample(deck, 2 + board_len)
+        hero, board = sample[:2], sample[2:]
+
+    _, _, hand_detail, _ = evaluate_with_description(hero + board)
+    bset = set(board)
+
+    def _prune(rvec: List[float], limit: int = 240) -> List[float]:
+        out = [0.0] * 1326
+        active = []
+        idx = 0
+        for c1 in range(51):
+            for c2 in range(c1 + 1, 52):
+                if c1 not in bset and c2 not in bset and rvec[idx] > 0.0:
+                    active.append((rvec[idx], idx))
+                idx += 1
+        active.sort(reverse=True)
+        for w, i in active[:limit]:
+            out[i] = w
+        return out
+
+    hero_r = _prune(h_range_full, 240)
+    opp_r = _prune(v_range_full, 240)
+
+    evs: Optional[Dict[str, float]] = None
+    exploitability_pct: Optional[float] = None
+    active_combos: Optional[int] = None
+    elapsed_ms: Optional[float] = None
+    best_raise_to = int(round(base_pot * 0.66))
+
+    if board_len in (4, 5) and is_cpp_available():
+        sg = cpp_solve_postflop_subgame(
+            board=board,
+            hero_cards=hero,
+            hero_is_oop=not hero_is_ip,
+            pot=float(total_pot),
+            eff_stack=float(eff_stack),
+            to_call=float(to_call),
+            hero_street_bet=0,
+            min_raise_add=max(10, to_call if to_call > 0 else int(base_pot * 0.33)),
+            hero_range_1326=hero_r,
+            opp_range_1326=opp_r,
+            max_iters=140 if board_len == 5 else 70,
+            target_exploitability_pct=0.25 if board_len == 5 else 0.50,
+        )
+        if sg:
+            probs_raw = sg["probs"]
+            evs = {"fold": sg["ev_fold"], "call": sg["ev_call"], "raise": sg["ev_raise"]}
+            exploitability_pct = sg["exploitability_pct"]
+            active_combos = sg["active_combos"]
+            elapsed_ms = sg["elapsed_ms"]
+            best_raise_to = sg["best_raise_to"]
+        else:
+            probs_raw = {"fold": 0.25 if facing_bet else 0.0, "call": 0.45, "raise": 0.30}
+    else:
+        # Flop: instant C++20 5M-hand Blueprint + 1326-range C++ Monte Carlo Equity EV blend
+        eq = (
+            cpp_estimate_equity(hero, board, 1, opp_r, 600, rng.randint(1, 2_000_000))
+            if is_cpp_available()
+            else 0.5
+        )
+        bucket, tex = cpp_fast_postflop_bucket(hero, board) if is_cpp_available() else (5, 0)
+        role_i = 0 if hero_is_ip else 1
+        bp_raw = blueprint.query(1, role_i, bucket, tex, 1 if pot_type == "3bp" else 0, "m" if facing_bet else "", facing_bet)
+        bp_p = {
+            "fold": bp_raw.get("f", 0.0),
+            "call": bp_raw.get("c", 0.0),
+            "raise": bp_raw.get("m", 0.0) + bp_raw.get("l", 0.0) + bp_raw.get("a", 0.0),
+        }
+        s_bp = sum(bp_p.values()) or 1.0
+        bp_p = {k: v / s_bp for k, v in bp_p.items()}
+
+        pot_odds = to_call / max(1.0, total_pot + to_call) if facing_bet else 0.0
+        if not facing_bet:
+            if eq >= 0.62:
+                eq_p = {"fold": 0.0, "call": 0.22, "raise": 0.78}
+            elif eq >= 0.46:
+                eq_p = {"fold": 0.0, "call": 0.55, "raise": 0.45}
+            else:
+                eq_p = {"fold": 0.0, "call": 0.72, "raise": 0.28}
+        else:
+            if eq >= pot_odds + 0.18:
+                eq_p = {"fold": 0.0, "call": 0.65, "raise": 0.35}
+            elif eq >= pot_odds - 0.03:
+                eq_p = {"fold": 0.15, "call": 0.78, "raise": 0.07}
+            else:
+                eq_p = {"fold": 0.85, "call": 0.10, "raise": 0.05}
+
+        probs_raw = {k: 0.55 * bp_p[k] + 0.45 * eq_p[k] for k in ("fold", "call", "raise")}
+        if not facing_bet:
+            probs_raw["call"] += probs_raw["fold"]
+            probs_raw["fold"] = 0.0
+        s_f = sum(probs_raw.values()) or 1.0
+        probs_raw = {k: v / s_f for k, v in probs_raw.items()}
+        evs = {
+            "fold": 0.0,
+            "call": round((eq * (total_pot + to_call) - to_call) if facing_bet else (eq * total_pot), 1),
+            "raise": round(eq * (total_pot + base_pot * 0.66) - base_pot * 0.33, 1),
+        }
+
+    probs_int = {k: int(round(probs_raw[k] * 100)) for k in ("raise", "call", "fold")}
+    diff = 100 - sum(probs_int.values())
+    top_k = max(probs_int.items(), key=lambda kv: kv[1])[0]
+    probs_int[top_k] = max(0, probs_int[top_k] + diff)
+
+    pot_label = "3-Bet Pot" if pot_type == "3bp" else "SRP"
+    street_tr = {"flop": "Flop", "turn": "Turn", "river": "River"}[chosen_street]
+    if facing_bet:
+        ctx = f"{h_pos} vs {v_pos} · {pot_label} {street_tr} · {v_pos} {to_call} çip bahis yaptı (Pot: {total_pot})."
+    else:
+        ctx = f"{h_pos} vs {v_pos} · {pot_label} {street_tr} · Sıra sende (Pot: {total_pot})."
+
+    return {
+        "mode": chosen_street,
+        "spot_id": module_id or f"postflop_{pot_type}_{chosen_street}",
+        "title": title,
+        "hero_pos": h_pos,
+        "villain_pos": v_pos,
+        "pot_type": pot_type,
+        "action_context": ctx,
+        "can_call": True,
+        "facing_bet": facing_bet,
+        "pot": total_pot,
+        "to_call": to_call,
+        "eff_stack": eff_stack,
+        "hero_cards": cards_to_strs(hero),
+        "board": cards_to_strs(board),
+        "hand_detail": hand_detail,
+        "probs": probs_int,
+        "best_action": top_k,
+        "evs": evs,
+        "best_raise_to": best_raise_to,
+        "exploitability_pct": exploitability_pct,
+        "active_combos": active_combos,
+        "elapsed_ms": elapsed_ms,
+    }
+
+
+def resolve_visual_preflop_spot(
+    hero_pos: str, villain_pos: Optional[str], action_type: str
+) -> str:
+    """Map visual 6-Max table clicks (hero_pos, villain_pos, action_type) to best matching GTO chart ID."""
+    h = hero_pos.lower()
+    v = (villain_pos or "").lower()
+
+    if action_type == "rfi":
+        cand = f"rfi_{h}"
+        return cand if cand in STUDY_SPOTS_BY_ID else "rfi_btn"
+
+    if action_type == "vs_open":
+        if v and f"{h}_vs_{v}" in STUDY_SPOTS_BY_ID:
+            return f"{h}_vs_{v}"
+        # Pick any matching chart for hero_pos facing an open
+        for s in STUDY_SPOTS:
+            if s["hero_pos"] == hero_pos and s["category"] in ("bb_defense", "sb_defense", "three_bet"):
+                return s["id"]
+        return "bb_vs_btn"
+
+    if action_type == "vs_3bet":
+        if v and f"{h}_vs_{v}_3bet" in STUDY_SPOTS_BY_ID:
+            return f"{h}_vs_{v}_3bet"
+        for s in STUDY_SPOTS:
+            if s["hero_pos"] == hero_pos and s["category"] in ("facing_3bet_ip", "facing_3bet_oop"):
+                return s["id"]
+        return "btn_vs_bb_3bet" if hero_pos in ("BTN", "CO") else "utg_vs_btn_3bet"
+
+    if action_type == "vs_4bet":
+        if v and f"{h}_vs_{v}_4bet" in STUDY_SPOTS_BY_ID:
+            return f"{h}_vs_{v}_4bet"
+        for s in STUDY_SPOTS:
+            if s["hero_pos"] == hero_pos and s["category"] == "facing_4bet":
+                return s["id"]
+        return "bb_vs_btn_4bet"
+
+    return "bb_vs_btn"

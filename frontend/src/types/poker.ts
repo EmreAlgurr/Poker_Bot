@@ -427,9 +427,24 @@ export interface StudyChartData extends StudySpotSummary {
   chart: Record<string, { raise: number; call: number; fold: number }>;
 }
 
+export interface CurriculumModule {
+  num: number;
+  id: string;
+  section: string;
+  title: string;
+  subtitle: string;
+  kind: 'preflop' | 'postflop';
+  spot_ids: string[];
+  default_hero: string;
+  default_villain: string | null;
+}
+
 export interface StudyDrillQuestion {
-  mode: 'preflop' | 'river';
+  mode: 'preflop' | 'flop' | 'turn' | 'river';
   spot_id: string;
+  module_id?: string;
+  module_title?: string;
+  pot_type?: string;
   title: string;
   hero_pos: string;
   villain_pos: string | null;

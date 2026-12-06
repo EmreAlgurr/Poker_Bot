@@ -30,10 +30,14 @@ from bot_ai.benchmark import (
 from bot_ai.coach import analyze_completed_hand, get_live_coach_advice
 from bot_ai.cpp_bridge import cpp_mccfr_train, cpp_status, is_cpp_available
 from bot_ai.gto_charts import (
+    CURRICULUM_BY_ID,
+    generate_postflop_drill,
     generate_preflop_drill,
     generate_river_drill,
     get_study_chart,
+    list_curriculum,
     list_study_spots,
+    resolve_visual_preflop_spot,
 )
 from bot_ai.hybrid_bot import decide_action
 from bot_ai.mccfr import BlueprintLookup, MCCFRTrainer
@@ -754,6 +758,55 @@ def study_drill_preflop(spot_id: str) -> Dict[str, Any]:
     if drill is None:
         raise HTTPException(status_code=404, detail="Drill spotu bulunamadı")
     return drill
+
+
+class VisualDrillRequest(BaseModel):
+    hero_pos: str = "BB"
+    villain_pos: Optional[str] = "BTN"
+    starting_spot: str = "preflop"  # preflop | flop | turn | river
+    action_type: str = "vs_open"    # rfi | vs_open | vs_3bet | vs_4bet | srp | 3bp
+
+
+@app.get("/api/study/curriculum")
+def study_list_curriculum() -> Dict[str, Any]:
+    return {"modules": list_curriculum()}
+
+
+@app.get("/api/study/drill/module/{module_id}")
+def study_drill_module(module_id: str) -> Dict[str, Any]:
+    mod = CURRICULUM_BY_ID.get(module_id)
+    if mod is None:
+        raise HTTPException(status_code=404, detail="Çalışma modülü bulunamadı")
+    if mod["kind"] == "preflop":
+        import random
+        chosen_spot = random.choice(mod["spot_ids"])
+        drill = generate_preflop_drill(chosen_spot)
+        if drill is None:
+            raise HTTPException(status_code=404, detail="Spot bulunamadı")
+        drill["module_id"] = module_id
+        drill["module_title"] = mod["title"]
+        return drill
+    return generate_postflop_drill(blueprint=blueprint, module_id=module_id)
+
+
+@app.post("/api/study/drill/visual")
+def study_drill_visual(req: VisualDrillRequest) -> Dict[str, Any]:
+    if req.starting_spot == "preflop":
+        spot_id = resolve_visual_preflop_spot(req.hero_pos, req.villain_pos, req.action_type)
+        drill = generate_preflop_drill(spot_id)
+        if drill is None:
+            raise HTTPException(status_code=404, detail="Spot bulunamadı")
+        return drill
+    pot_type = "3bp" if req.action_type == "3bp" else "srp"
+    street = req.starting_spot if req.starting_spot in ("flop", "turn", "river") else "flop"
+    v_pos = req.villain_pos if (req.villain_pos and req.villain_pos != req.hero_pos) else ("BB" if req.hero_pos != "BB" else "BTN")
+    return generate_postflop_drill(
+        blueprint=blueprint,
+        hero_pos=req.hero_pos,
+        villain_pos=v_pos,
+        pot_type=pot_type,
+        street=street,
+    )
 
 
 @app.get("/api/study/drill/river")
