@@ -159,10 +159,16 @@ export const api = {
 
   getStudyChart: (spotId: string) => request<StudyChartData>(`/api/study/chart/${spotId}`),
 
-  resolveStudyChart: (hero_pos: string, villain_pos: string | null, action_type: string) => {
+  resolveStudyChart: (
+    hero_pos: string,
+    villain_pos: string | null,
+    action_type: string,
+    players_mode: '2way' | '3way' = '2way'
+  ) => {
     const qs = new URLSearchParams({
       hero_pos,
       action_type,
+      players_mode,
       ...(villain_pos ? { villain_pos } : {}),
     });
     return request<StudyChartData>(`/api/study/resolve-chart?${qs.toString()}`);

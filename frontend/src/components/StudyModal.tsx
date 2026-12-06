@@ -4,7 +4,8 @@ import {
   ArrowLeft,
   BookOpen,
   CheckCircle2,
-  Circle,
+  ChevronDown,
+  ChevronUp,
   Gamepad2,
   Grid3X3,
   ListChecks,
@@ -84,8 +85,9 @@ function loadProgress(): Record<string, ModuleProgress> {
 export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose }) => {
   const [tab, setTab] = useState<'curriculum' | 'practice' | 'charts' | 'mistakes'>('curriculum');
   const [curriculum, setCurriculum] = useState<CurriculumModule[]>([]);
+  const [expandedModId, setExpandedModId] = useState<string | null>(null);
   const [spots, setSpots] = useState<StudySpotSummary[]>([]);
-  const [progress, setProgress] = useState<Record<string, ModuleProgress>>(loadProgress);
+  const [, setProgress] = useState<Record<string, ModuleProgress>>(loadProgress);
 
   // Saved mistakes & persistent study memory
   const [mistakesData, setMistakesData] = useState<StudyMistakesResponse | null>(null);
@@ -156,7 +158,7 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
       .catch(() => {});
   }, [open, selectedSpotId]);
 
-  // Live 13x13 chart synced to Visual Table setup OR active Study hand spot
+  // Live 13x13 chart synced to Visual Table setup OR active Study hand spot (including 3-Way!)
   useEffect(() => {
     if (!open) return;
     if (handState) {
@@ -167,7 +169,12 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
           .then((d) => setLiveChart(d))
           .catch(() => {
             api
-              .resolveStudyChart(handState.hero_pos, handState.villain_positions[0] || null, 'vs_open')
+              .resolveStudyChart(
+                handState.hero_pos,
+                handState.villain_positions[0] || null,
+                'vs_open',
+                handState.players_mode
+              )
               .then((d) => setLiveChart(d))
               .catch(() => {});
           });
@@ -176,7 +183,8 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
           .resolveStudyChart(
             handState.hero_pos,
             handState.villain_positions[0] || null,
-            handState.villain_positions.length === 0 ? 'rfi' : 'vs_open'
+            handState.villain_positions.length === 0 ? 'rfi' : 'vs_open',
+            handState.players_mode
           )
           .then((d) => setLiveChart(d))
           .catch(() => {});
@@ -186,10 +194,10 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
 
     const effAction = startSpot === 'preflop' ? actionType : actionType === '3bp' ? 'vs_3bet' : 'vs_open';
     api
-      .resolveStudyChart(heroSeat, effAction === 'rfi' ? null : villainSeat, effAction)
+      .resolveStudyChart(heroSeat, effAction === 'rfi' && playersMode === '2way' ? null : villainSeat, effAction, playersMode)
       .then((d) => setLiveChart(d))
       .catch(() => {});
-  }, [open, heroSeat, villainSeat, startSpot, actionType, handState]);
+  }, [open, heroSeat, villainSeat, startSpot, actionType, playersMode, handState]);
 
   const saveModuleResult = useCallback((modId: string, isOk: boolean) => {
     setProgress((prev) => {
@@ -603,7 +611,7 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
             }`}
           >
             <Grid3X3 className="w-3.5 h-3.5" />
-            <span className="truncate">Tablolar (31)</span>
+            <span className="truncate">Tablolar ({spots.length || 39})</span>
           </button>
           <button
             type="button"
@@ -672,21 +680,25 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
                     </div>
                     <div className="flex flex-col gap-2">
                       {mods.map((m) => {
-                        const pr = progress[m.id];
-                        const pct = pr && pr.total > 0 ? Math.round((pr.correct / pr.total) * 100) : 0;
-                        const completed = Boolean(pr && pr.total >= 5 && pct >= 70);
+                        const isExpanded = expandedModId === m.id;
+                        const subSpots = m.spot_ids
+                          .map((sid) => spots.find((s) => s.id === sid))
+                          .filter((x): x is StudySpotSummary => Boolean(x));
                         return (
                           <div
                             key={m.id}
-                            className="rounded-xl bg-[#181b20] hover:bg-[#1d2027] border border-zinc-800/90 px-4 py-3 flex items-center justify-between gap-3 transition"
+                            className="rounded-xl bg-[#181b20] border border-zinc-800/90 overflow-hidden transition"
                           >
-                            <div className="flex items-center gap-3.5 min-w-0">
-                              {completed ? (
-                                <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-                              ) : (
-                                <Circle className="w-5 h-5 text-zinc-600 shrink-0" />
-                              )}
-                              <div className="min-w-0">
+                            <div className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-[#1d2027] transition">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  subSpots.length > 0
+                                    ? setExpandedModId(isExpanded ? null : m.id)
+                                    : startModuleDrill(m)
+                                }
+                                className="flex-1 text-left min-w-0 cursor-pointer"
+                              >
                                 <div className="flex items-center gap-2">
                                   <span className="text-[11px] font-mono text-zinc-500">#{m.num}</span>
                                   <span className="font-semibold text-sm text-zinc-100 truncate">
@@ -694,37 +706,111 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
                                   </span>
                                 </div>
                                 <p className="text-[11px] text-zinc-400 mt-0.5 truncate">{m.subtitle}</p>
+                              </button>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                {m.kind === 'preflop' && m.spot_ids.length > 0 && (
+                                  <button
+                                    type="button"
+                                    title="13×13 GTO Tablosunu Gör"
+                                    onClick={() => {
+                                      setSelectedSpotId(m.spot_ids[0]);
+                                      setTab('charts');
+                                    }}
+                                    className="p-2 rounded-lg bg-[#101216] hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white cursor-pointer transition"
+                                  >
+                                    <Grid3X3 className="w-4 h-4" />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => startModuleDrill(m)}
+                                  className="px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition"
+                                >
+                                  <Gamepad2 className="w-3.5 h-3.5" />
+                                  Çalış
+                                </button>
+                                {subSpots.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedModId(isExpanded ? null : m.id)}
+                                    className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
+                                    title="Alt spotları aç"
+                                  >
+                                    {isExpanded ? (
+                                      <ChevronUp className="w-4 h-4" />
+                                    ) : (
+                                      <ChevronDown className="w-4 h-4" />
+                                    )}
+                                  </button>
+                                )}
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              {pr && pr.total > 0 && (
-                                <span className="hidden sm:inline-block px-2 py-0.5 rounded-md bg-[#101216] border border-zinc-800 text-[11px] text-zinc-300 tabular-nums">
-                                  %{pct} ({pr.correct}/{pr.total})
-                                </span>
-                              )}
-                              {m.kind === 'preflop' && m.spot_ids.length > 0 && (
-                                <button
-                                  type="button"
-                                  title="13×13 GTO Tablosunu Gör"
-                                  onClick={() => {
-                                    setSelectedSpotId(m.spot_ids[0]);
-                                    setTab('charts');
-                                  }}
-                                  className="p-2 rounded-lg bg-[#101216] hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white cursor-pointer transition"
-                                >
-                                  <Grid3X3 className="w-4 h-4" />
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => startModuleDrill(m)}
-                                className="px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition"
-                              >
-                                <Gamepad2 className="w-3.5 h-3.5" />
-                                Çalış
-                              </button>
-                            </div>
+                            {isExpanded && subSpots.length > 0 && (
+                              <div className="px-4 py-2.5 bg-[#121418] border-t border-zinc-800/80 flex flex-wrap gap-2">
+                                {subSpots.map((sp) => (
+                                  <div
+                                    key={sp.id}
+                                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#181b20] border border-zinc-800 text-[11px]"
+                                  >
+                                    <span className="text-zinc-200 font-medium">{sp.title}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedSpotId(sp.id);
+                                        setTab('charts');
+                                      }}
+                                      className="px-1.5 py-0.5 rounded bg-[#101216] hover:bg-zinc-700 text-zinc-300 text-[10px] cursor-pointer"
+                                    >
+                                      Tablo
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setHeroSeat(sp.hero_pos as SeatPos);
+                                        if (sp.villain_pos && ['UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB'].includes(sp.villain_pos)) {
+                                          setVillainSeat(sp.villain_pos as SeatPos);
+                                        }
+                                        setStartSpot('preflop');
+                                        const act =
+                                          sp.category === 'rfi'
+                                            ? 'rfi'
+                                            : sp.category.includes('3bet')
+                                            ? 'vs_3bet'
+                                            : sp.category === 'facing_4bet'
+                                            ? 'vs_4bet'
+                                            : 'vs_open';
+                                        setActionType(act);
+                                        const src = {
+                                          kind: 'visual' as const,
+                                          title: `${sp.title} (${playersMode === '3way' ? '3-Way' : '2-Way'})`,
+                                        };
+                                        setActiveDrillSource(src);
+                                        setSessionStats({ total: 0, correct: 0, streak: 0 });
+                                        setTab('practice');
+                                        setLoadingDrill(true);
+                                        setHandState(null);
+                                        api
+                                          .startStudyHand({
+                                            hero_pos: sp.hero_pos,
+                                            villain_pos: sp.villain_pos,
+                                            starting_spot: 'preflop',
+                                            action_type: act,
+                                            players_mode: playersMode,
+                                          })
+                                          .then((st) => setHandState(st))
+                                          .catch((e) => setError(e instanceof Error ? e.message : 'El kurulamadı'))
+                                          .finally(() => setLoadingDrill(false));
+                                      }}
+                                      className="px-1.5 py-0.5 rounded bg-zinc-200 hover:bg-white text-zinc-950 font-semibold text-[10px] cursor-pointer"
+                                    >
+                                      Çalış
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         );
                       })}

@@ -802,8 +802,9 @@ def study_resolve_chart(
     hero_pos: str = "BB",
     villain_pos: Optional[str] = "BTN",
     action_type: str = "vs_open",
+    players_mode: str = "2way",
 ) -> Dict[str, Any]:
-    spot_id = resolve_visual_preflop_spot(hero_pos, villain_pos, action_type)
+    spot_id = resolve_visual_preflop_spot(hero_pos, villain_pos, action_type, players_mode=players_mode)
     chart = get_study_chart(spot_id)
     if chart is None:
         raise HTTPException(status_code=404, detail="GTO tablosu bulunamadı")

@@ -297,8 +297,13 @@ def create_study_hand_session(
         raise RuntimeError("Bu pozisyon kombinasyonu için el kurulamadı, lütfen tekrar deneyin.")
 
     preflop_spot_id = (
-        resolve_visual_preflop_spot(hero_pos, active_villains[0] if active_villains else None, action_type)
-        if starting_spot == "preflop" and players_mode == "2way"
+        resolve_visual_preflop_spot(
+            hero_pos,
+            active_villains[0] if active_villains else None,
+            action_type,
+            players_mode=players_mode,
+        )
+        if starting_spot == "preflop"
         else None
     )
 

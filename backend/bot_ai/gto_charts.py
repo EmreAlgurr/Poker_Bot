@@ -618,7 +618,141 @@ STUDY_SPOTS: List[Dict[str, Any]] = [
             call_mix_fold="88, ATs, KJs, JTs, AQo",
         ),
     },
-    # --- 7. 1v1 Heads-Up (100 BB) ---
+    # --- 7. 3-Way Çoklu Pot (Squeeze / Overcall — 6-Max 100 BB) ---
+    {
+        "id": "mw_bb_vs_co_btn",
+        "category": "multiway_3way",
+        "category_label": "3-Way Çoklu Pot (Squeeze/Call)",
+        "title": "3-Way: BB vs CO Açılış + BTN Call",
+        "hero_pos": "BB",
+        "villain_pos": "CO+BTN",
+        "action_context": "CO 2.5 BB açtı, BTN call etti. BB'de 3-Way Squeeze (12 BB) / Overcall / Fold.",
+        "tip_tr": "3-Way potlarda pot oranı çok iyi olduğu için suited connector, küçük çift ve suited As/King overcall'ları genişler; Squeeze aralığı ise 2-way'den daha güçlü ve lineerdir (QQ+, AK, AQs, KQs + A5s/A4s).",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-JJ, AKs-AQs, AKo",
+            raise_mix_call="TT, AJs, KQs, A5s-A4s, AQo",
+            call_pure="99-22, ATs-A2s, KJs-K5s, QJs-Q7s, JTs-J7s, T9s-T7s, 98s-96s, 87s-86s, 76s-75s, 65s-64s, 54s, 43s, KQo, AJo",
+            call_mix_fold="K4s-K2s, Q6s-Q5s, J6s, 53s, ATo, KJo, QJo, JTo",
+        ),
+    },
+    {
+        "id": "mw_bb_vs_utg_co",
+        "category": "multiway_3way",
+        "category_label": "3-Way Çoklu Pot (Squeeze/Call)",
+        "title": "3-Way: BB vs UTG Açılış + CO Call",
+        "hero_pos": "BB",
+        "villain_pos": "UTG+CO",
+        "action_context": "UTG 2.5 BB açtı, CO call etti. BB'de 3-Way Squeeze / Overcall / Fold.",
+        "tip_tr": "UTG + CO ikilisi çok güçlü aralıklara sahiptir. Dominasyon riskli offsuit eller (ATo, KJo, QJo) net Fold; tüm küçük/orta çiftler ve iyi suited connector'lar set/flush avı için Call, QQ+/AK/A5s Squeeze edilir.",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-QQ, AKs, AKo",
+            raise_mix_call="JJ, AQs, A5s",
+            call_pure="TT-22, AJs-A2s, KQs-K8s, QJs-Q9s, JTs-J9s, T9s-T8s, 98s, 87s, 76s, 65s, 54s",
+            call_mix_fold="K7s-K6s, Q8s, 97s, 86s, AQo, KQo",
+        ),
+    },
+    {
+        "id": "mw_bb_vs_hj_btn",
+        "category": "multiway_3way",
+        "category_label": "3-Way Çoklu Pot (Squeeze/Call)",
+        "title": "3-Way: BB vs HJ Açılış + BTN Call",
+        "hero_pos": "BB",
+        "villain_pos": "HJ+BTN",
+        "action_context": "HJ 2.5 BB açtı, BTN call etti. BB'de 3-Way Squeeze / Overcall / Fold.",
+        "tip_tr": "HJ'ye karşı sıkı Squeeze (JJ+, AQs+, AKo, A5s) ve BTN'in geniş call aralığı sayesinde harika pot oranıyla suited/pair savunması yapılır.",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-JJ, AKs-AQs, AKo",
+            raise_mix_call="TT, AJs, KQs, A5s",
+            call_pure="99-22, ATs-A2s, KJs-K6s, QJs-Q8s, JTs-J8s, T9s-T8s, 98s-97s, 87s-86s, 76s, 65s, 54s, AQo, KQo",
+            call_mix_fold="K5s-K4s, Q7s, 75s, 64s, AJo, KJo",
+        ),
+    },
+    {
+        "id": "mw_sb_vs_co_btn",
+        "category": "multiway_3way",
+        "category_label": "3-Way Çoklu Pot (Squeeze/Call)",
+        "title": "3-Way: SB vs CO Açılış + BTN Call (Squeeze)",
+        "hero_pos": "SB",
+        "villain_pos": "CO+BTN",
+        "action_context": "CO 2.5 BB açtı, BTN call etti. SB'de OOP 3-Way Squeeze (12 BB) / Call / Fold.",
+        "tip_tr": "SB'den iki kişiye karşı OOP oynayacağın için flat call neredeyse yok (sadece 66-22/JTs gibi yüksek implied odds elleri küçük frekansla); ağırlıklı olarak güçlü Squeeze (TT+, AJs+, KQs, AKo-AQo, A5s) veya Fold oynanır.",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-TT, AKs-AJs, KQs, AKo-AQo",
+            raise_mix_fold="99, ATs, KJs, QJs, A5s-A4s, AJo, KQo",
+            call_mix_fold="88-55, JTs, T9s, 98s",
+        ),
+    },
+    {
+        "id": "mw_sb_vs_utg_co",
+        "category": "multiway_3way",
+        "category_label": "3-Way Çoklu Pot (Squeeze/Call)",
+        "title": "3-Way: SB vs UTG Açılış + CO Call (Squeeze)",
+        "hero_pos": "SB",
+        "villain_pos": "UTG+CO",
+        "action_context": "UTG 2.5 BB açtı, CO call etti. SB'de OOP 3-Way Squeeze veya Fold.",
+        "tip_tr": "Erken pozisyon 3-way potunda SB en sıkı aralıktır (~%7): sadece QQ+, AK, AQs, KQs ve seçili JJ/A5s ile Squeeze yapılır, zayıf eller temiz Fold edilir.",
+        "can_call": False,
+        "chart": _build_chart(
+            raise_pure="AA-QQ, AKs, AKo",
+            raise_mix_fold="JJ, AQs, KQs, A5s",
+        ),
+    },
+    {
+        "id": "mw_btn_vs_utg_co",
+        "category": "multiway_3way",
+        "category_label": "3-Way Çoklu Pot (Squeeze/Call)",
+        "title": "3-Way: BTN vs UTG Açılış + CO Call",
+        "hero_pos": "BTN",
+        "villain_pos": "UTG+CO",
+        "action_context": "UTG 2.5 BB açtı, CO call etti. BTN'de IP Squeeze (11 BB) / Overcall / Fold.",
+        "tip_tr": "BTN'de son konuşan olduğun için tüm küçük/orta çiftler (22–99) ve suited connector'lar (T9s–65s) multiway set/straight avı için çok kârlı overcall'dur; QQ+/AK/AQs/A5s ile Squeeze yapılır.",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-QQ, AKs, AKo",
+            raise_mix_call="JJ, AQs, KQs, A5s",
+            call_pure="TT-22, AJs-ATs, KJs-KTs, QJs-QTs, JTs, T9s, 98s, 87s, 76s, 65s",
+            call_mix_fold="A9s-A8s, J9s, 54s, AQo, KQo",
+        ),
+    },
+    {
+        "id": "mw_btn_vs_hj_co",
+        "category": "multiway_3way",
+        "category_label": "3-Way Çoklu Pot (Squeeze/Call)",
+        "title": "3-Way: BTN vs HJ Açılış + CO Call",
+        "hero_pos": "BTN",
+        "villain_pos": "HJ+CO",
+        "action_context": "HJ 2.5 BB açtı, CO call etti. BTN'de IP Squeeze / Overcall / Fold.",
+        "tip_tr": "HJ+CO aralığına karşı BTN'de IP avantajıyla geniş overcall (22–99, tüm suited Broadway ve suited connector'lar) ve güçlü Squeeze (JJ+, AQs+, AKo, A5s-A4s) dengelenir.",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-JJ, AKs-AQs, AKo",
+            raise_mix_call="TT, AJs, KQs, A5s-A4s, AQo",
+            call_pure="99-22, ATs-A7s, KJs-K9s, QJs-Q9s, JTs-J9s, T9s, 98s, 87s, 76s, 65s, 54s",
+            call_mix_fold="A6s-A2s, K8s, T8s, KQo, AJo",
+        ),
+    },
+    {
+        "id": "mw_co_vs_utg_hj",
+        "category": "multiway_3way",
+        "category_label": "3-Way Çoklu Pot (Squeeze/Call)",
+        "title": "3-Way: CO vs UTG Açılış + HJ Call",
+        "hero_pos": "CO",
+        "villain_pos": "UTG+HJ",
+        "action_context": "UTG 2.5 BB açtı, HJ call etti. CO'da 3-Way Squeeze / Overcall / Fold.",
+        "tip_tr": "Arkada hâlâ BTN/SB/BB varken UTG+HJ'ye karşı sıkı Squeeze (QQ+, AK, AQs, A5s) ve yüksek oynanabilirlikli pocket pair/suited broadway call tercih edilir.",
+        "can_call": True,
+        "chart": _build_chart(
+            raise_pure="AA-QQ, AKs, AKo",
+            raise_mix_call="JJ, AQs, A5s",
+            call_pure="TT-55, AJs, KQs-KJs, QJs, JTs, T9s",
+            call_mix_fold="44-22, ATs, KTs, QTs, 98s, 87s",
+        ),
+    },
+    # --- 8. 1v1 Heads-Up (100 BB) ---
     {
         "id": "hu_btn_open",
         "category": "heads_up",
@@ -1392,11 +1526,36 @@ def generate_postflop_drill(
 
 
 def resolve_visual_preflop_spot(
-    hero_pos: str, villain_pos: Optional[str], action_type: str
+    hero_pos: str,
+    villain_pos: Optional[str],
+    action_type: str,
+    players_mode: str = "2way",
 ) -> str:
-    """Map visual 6-Max table clicks (hero_pos, villain_pos, action_type) to best matching GTO chart ID."""
+    """Map visual 6-Max table clicks (hero_pos, villain_pos, action_type, players_mode) to best matching GTO chart ID."""
     h = hero_pos.lower()
     v = (villain_pos or "").lower()
+
+    # Dedicated 3-Way Multiway Squeeze / Overcall charts when 3-Way mode is selected
+    if players_mode == "3way" and action_type in ("vs_open", "rfi", "srp"):
+        if hero_pos == "BB":
+            if v == "utg":
+                return "mw_bb_vs_utg_co"
+            if v == "hj":
+                return "mw_bb_vs_hj_btn"
+            return "mw_bb_vs_co_btn"
+        if hero_pos == "SB":
+            if v == "utg":
+                return "mw_sb_vs_utg_co"
+            return "mw_sb_vs_co_btn"
+        if hero_pos == "BTN":
+            if v == "utg":
+                return "mw_btn_vs_utg_co"
+            return "mw_btn_vs_hj_co"
+        if hero_pos == "CO":
+            return "mw_co_vs_utg_hj"
+        if hero_pos == "HJ":
+            return "hj_vs_utg"
+        return "rfi_utg"
 
     if action_type == "rfi":
         cand = f"rfi_{h}"
