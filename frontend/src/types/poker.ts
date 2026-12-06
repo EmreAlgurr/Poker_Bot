@@ -404,3 +404,51 @@ export interface CoachChatResponse {
   hand_number: number;
   phase: string;
 }
+
+export interface StudySpotSummary {
+  id: string;
+  category: string;
+  category_label: string;
+  title: string;
+  hero_pos: string;
+  villain_pos: string | null;
+  action_context: string;
+  tip_tr: string;
+  can_call: boolean;
+  summary: {
+    raise_pct: number;
+    call_pct: number;
+    fold_pct: number;
+  };
+}
+
+export interface StudyChartData extends StudySpotSummary {
+  rank_order: string[];
+  chart: Record<string, { raise: number; call: number; fold: number }>;
+}
+
+export interface StudyDrillQuestion {
+  mode: 'preflop' | 'river';
+  spot_id: string;
+  title: string;
+  hero_pos: string;
+  villain_pos: string | null;
+  action_context: string;
+  tip_tr?: string;
+  can_call: boolean;
+  facing_bet?: boolean;
+  hand_key?: string;
+  hand_detail?: string;
+  hero_cards: string[];
+  board?: string[];
+  pot?: number;
+  to_call?: number;
+  eff_stack?: number;
+  probs: { raise: number; call: number; fold: number };
+  best_action: 'raise' | 'call' | 'fold';
+  evs?: { fold: number; call: number; raise: number };
+  best_raise_to?: number;
+  exploitability_pct?: number;
+  active_combos?: number;
+  elapsed_ms?: number;
+}

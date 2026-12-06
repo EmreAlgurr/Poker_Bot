@@ -11,6 +11,9 @@ import type {
   MccfrStatus,
   OllamaStatus,
   SixMaxPreset,
+  StudyChartData,
+  StudyDrillQuestion,
+  StudySpotSummary,
 } from '../types/poker';
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -145,4 +148,12 @@ export const api = {
     const tail = decoder.decode();
     if (tail) onChunk(tail);
   },
+
+  getStudySpots: () => request<{ spots: StudySpotSummary[] }>('/api/study/spots'),
+
+  getStudyChart: (spotId: string) => request<StudyChartData>(`/api/study/chart/${spotId}`),
+
+  getPreflopDrill: (spotId: string) => request<StudyDrillQuestion>(`/api/study/drill/preflop/${spotId}`),
+
+  getRiverDrill: () => request<StudyDrillQuestion>('/api/study/drill/river'),
 };

@@ -29,6 +29,12 @@ from bot_ai.benchmark import (
 )
 from bot_ai.coach import analyze_completed_hand, get_live_coach_advice
 from bot_ai.cpp_bridge import cpp_mccfr_train, cpp_status, is_cpp_available
+from bot_ai.gto_charts import (
+    generate_preflop_drill,
+    generate_river_drill,
+    get_study_chart,
+    list_study_spots,
+)
 from bot_ai.hybrid_bot import decide_action
 from bot_ai.mccfr import BlueprintLookup, MCCFRTrainer
 from bot_ai.ollama_coach import (
@@ -726,3 +732,33 @@ def stream_coach_chat(game_id: str, req: CoachChatRequest) -> StreamingResponse:
         media_type="text/plain; charset=utf-8",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+# ---------------- Study & Drill Endpoints ----------------
+@app.get("/api/study/spots")
+def study_list_spots() -> Dict[str, Any]:
+    return {"spots": list_study_spots()}
+
+
+@app.get("/api/study/chart/{spot_id}")
+def study_get_chart(spot_id: str) -> Dict[str, Any]:
+    chart = get_study_chart(spot_id)
+    if chart is None:
+        raise HTTPException(status_code=404, detail="GTO tablosu bulunamadı")
+    return chart
+
+
+@app.get("/api/study/drill/preflop/{spot_id}")
+def study_drill_preflop(spot_id: str) -> Dict[str, Any]:
+    drill = generate_preflop_drill(spot_id)
+    if drill is None:
+        raise HTTPException(status_code=404, detail="Drill spotu bulunamadı")
+    return drill
+
+
+@app.get("/api/study/drill/river")
+def study_drill_river() -> Dict[str, Any]:
+    try:
+        return generate_river_drill()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc

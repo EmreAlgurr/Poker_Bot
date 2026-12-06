@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Cpu, History, Play, Shield, Users } from 'lucide-react';
+import { BookOpen, Cpu, History, Play, Shield, Users } from 'lucide-react';
 import type { BlueprintInfo, BotProfileInfo, GameMode, SixMaxPreset } from '../types/poker';
 
 interface LobbyProps {
@@ -20,6 +20,7 @@ interface LobbyProps {
   }) => void;
   onOpenHistory: () => void;
   onOpenGtoLab: () => void;
+  onOpenStudy: () => void;
 }
 
 const STAKES_OPTIONS = [
@@ -37,6 +38,7 @@ export const Lobby: React.FC<LobbyProps> = ({
   onStartGame,
   onOpenHistory,
   onOpenGtoLab,
+  onOpenStudy,
 }) => {
   const [mode, setMode] = useState<GameMode>('heads_up');
   const [heroName, setHeroName] = useState('Sen');
@@ -85,6 +87,14 @@ export const Lobby: React.FC<LobbyProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenStudy}
+              className="px-3.5 py-2 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold flex items-center gap-2 transition cursor-pointer"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              Study &amp; Drill
+            </button>
             <button
               type="button"
               onClick={onOpenGtoLab}

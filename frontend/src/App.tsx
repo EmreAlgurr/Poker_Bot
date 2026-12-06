@@ -4,6 +4,7 @@ import { GtoLabModal } from './components/GtoLabModal';
 import { HandHistoryModal } from './components/HandHistoryModal';
 import { Lobby } from './components/Lobby';
 import { PokerTable } from './components/PokerTable';
+import { StudyModal } from './components/StudyModal';
 import type {
   BlueprintInfo,
   BotProfileInfo,
@@ -26,6 +27,7 @@ export function App() {
   const [soundOn, setSoundOn] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [gtoLabOpen, setGtoLabOpen] = useState(false);
+  const [studyOpen, setStudyOpen] = useState(false);
 
   const loadMeta = useCallback(() => {
     api
@@ -98,6 +100,7 @@ export function App() {
           onStartGame={handleStartGame}
           onOpenHistory={() => setHistoryOpen(true)}
           onOpenGtoLab={() => setGtoLabOpen(true)}
+          onOpenStudy={() => setStudyOpen(true)}
         />
       ) : (
         <PokerTable
@@ -110,6 +113,7 @@ export function App() {
           onBackToLobby={() => setActiveGame(null)}
           onOpenHistory={() => setHistoryOpen(true)}
           onOpenGtoLab={() => setGtoLabOpen(true)}
+          onOpenStudy={() => setStudyOpen(true)}
         />
       )}
 
@@ -123,6 +127,12 @@ export function App() {
         open={gtoLabOpen}
         onClose={() => setGtoLabOpen(false)}
         onBlueprintUpdated={loadMeta}
+      />
+
+      <StudyModal
+        open={studyOpen}
+        fourColor={fourColor}
+        onClose={() => setStudyOpen(false)}
       />
     </>
   );
