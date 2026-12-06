@@ -1,5 +1,81 @@
 [
   {
+    "run_id": "11b16feb",
+    "timestamp": "2026-12-06T20:59:42.659266+00:00",
+    "blueprint_iterations": 7000000,
+    "infosets": 6930,
+    "avg_regret": 0.00135,
+    "pairs_per_opponent": 250,
+    "total_hands": 2500,
+    "elo": 1537,
+    "tier_tr": "Güçlü",
+    "overall_bb_per_100": 70.56,
+    "overall_mbb_per_hand": 705.6,
+    "elapsed_seconds": 37.5,
+    "matches": [
+      {
+        "opponent_key": "random_bot",
+        "opponent_name": "Rastgele Bot",
+        "anchor_elo": 800,
+        "pairs": 250,
+        "hands": 500,
+        "bb_per_100": 174.4,
+        "ci95_bb_per_100": 162.58,
+        "mbb_per_hand": 1744.0,
+        "win_prob": 0.9991,
+        "verdict_tr": "Net Galibiyet"
+      },
+      {
+        "opponent_key": "calling_station",
+        "opponent_name": "Calling Station",
+        "anchor_elo": 1100,
+        "pairs": 250,
+        "hands": 500,
+        "bb_per_100": 88.84,
+        "ci95_bb_per_100": 64.35,
+        "mbb_per_hand": 888.4,
+        "win_prob": 0.9722,
+        "verdict_tr": "Net Galibiyet"
+      },
+      {
+        "opponent_key": "tag",
+        "opponent_name": "TAG Köpekbalığı",
+        "anchor_elo": 1350,
+        "pairs": 250,
+        "hands": 500,
+        "bb_per_100": 24.3,
+        "ci95_bb_per_100": 90.81,
+        "mbb_per_hand": 243.0,
+        "win_prob": 0.7255,
+        "verdict_tr": "Üstün"
+      },
+      {
+        "opponent_key": "lag",
+        "opponent_name": "LAG Avcı",
+        "anchor_elo": 1400,
+        "pairs": 250,
+        "hands": 500,
+        "bb_per_100": -44.92,
+        "ci95_bb_per_100": 125.31,
+        "mbb_per_hand": -449.2,
+        "win_prob": 0.1422,
+        "verdict_tr": "Başabaş"
+      },
+      {
+        "opponent_key": "gto_baseline_v1",
+        "opponent_name": "Eski GTO v1 (120k El)",
+        "anchor_elo": 1550,
+        "pairs": 250,
+        "hands": 500,
+        "bb_per_100": 110.18,
+        "ci95_bb_per_100": 94.82,
+        "mbb_per_hand": 1101.8,
+        "win_prob": 0.988,
+        "verdict_tr": "Net Galibiyet"
+      }
+    ]
+  },
+  {
     "run_id": "9d7f65b2",
     "timestamp": "2026-12-06T17:58:53.033188+00:00",
     "blueprint_iterations": 5000000,

@@ -21,6 +21,7 @@ import type {
   SavedMistake,
   StudyChartData,
   StudyDrillQuestion,
+  StudyHandState,
   StudyMistakesResponse,
   StudySpotSummary,
 } from '../types/poker';
@@ -100,9 +101,14 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
   // Visual Practice Setup state
   const [heroSeat, setHeroSeat] = useState<SeatPos>('BB');
   const [villainSeat, setVillainSeat] = useState<SeatPos | null>('BTN');
+  const [playersMode, setPlayersMode] = useState<'2way' | '3way'>('2way');
   const [pickRole, setPickRole] = useState<'hero' | 'villain'>('hero');
   const [startSpot, setStartSpot] = useState<StartSpot>('preflop');
   const [actionType, setActionType] = useState<string>('vs_open');
+
+  // Active Full-Hand Study state (Preflop -> Flop -> Turn -> River -> Showdown)
+  const [handState, setHandState] = useState<StudyHandState | null>(null);
+  const [handBusy, setHandBusy] = useState(false);
 
   // Active Drill Session state
   const [activeDrillSource, setActiveDrillSource] = useState<
@@ -211,29 +217,62 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
 
       setLoadingDrill(true);
       setUserPick(null);
+      setQuestion(null);
       setError('');
       try {
-        const q =
+        const st =
           src.kind === 'module'
-            ? await api.getModuleDrill(src.moduleId)
-            : await api.getVisualDrill({
+            ? await api.startStudyHand({
+                module_id: src.moduleId,
+                players_mode: playersMode,
+              })
+            : await api.startStudyHand({
                 hero_pos: heroSeat,
-                villain_pos: actionType === 'rfi' ? null : villainSeat,
+                villain_pos: actionType === 'rfi' && playersMode === '2way' ? null : villainSeat,
                 starting_spot: startSpot,
                 action_type: actionType,
+                players_mode: playersMode,
               });
-        setQuestion(q);
+        setHandState(st);
       } catch (e) {
         setError(e instanceof Error ? e.message : 'El oluşturulamadı');
       } finally {
         setLoadingDrill(false);
       }
     },
-    [heroSeat, villainSeat, startSpot, actionType, reviewIdx, reviewQueue, refreshMistakes]
+    [heroSeat, villainSeat, startSpot, actionType, playersMode, reviewIdx, reviewQueue, refreshMistakes]
+  );
+
+  const submitFullHandAction = useCallback(
+    async (action: 'fold' | 'check' | 'call' | 'bet' | 'raise' | 'all_in', amount = 0) => {
+      if (!handState || handState.is_finished || handBusy) return;
+      setHandBusy(true);
+      setError('');
+      try {
+        const res = await api.submitStudyHandAction(handState.study_id, action, amount);
+        setHandState(res.state);
+        const isOk = res.grade.is_correct;
+        setSessionStats((prev) => ({
+          total: prev.total + 1,
+          correct: prev.correct + (isOk ? 1 : 0),
+          streak: isOk ? prev.streak + 1 : 0,
+        }));
+        if (activeDrillSource?.kind === 'module') {
+          saveModuleResult(activeDrillSource.moduleId, isOk);
+        }
+        refreshMistakes();
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Hamle gönderilemedi');
+      } finally {
+        setHandBusy(false);
+      }
+    },
+    [handState, handBusy, activeDrillSource, saveModuleResult, refreshMistakes]
   );
 
   const startMistakeReview = (items: SavedMistake[]) => {
     if (items.length === 0) return;
+    setHandState(null);
     setReviewQueue(items);
     setReviewIdx(0);
     setSessionStats({ total: 0, correct: 0, streak: 0 });
@@ -310,11 +349,35 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
     [question, userPick, activeDrillSource, saveModuleResult, refreshMistakes]
   );
 
-  // Keyboard shortcuts during active drill
+  // Keyboard shortcuts during active drill / full-hand study
   useEffect(() => {
     if (!open || tab !== 'practice' || !activeDrillSource) return;
     const onKey = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
+      if (handState && activeDrillSource.kind !== 'review') {
+        if (handState.is_finished) {
+          if (k === ' ' || k === 'enter') {
+            e.preventDefault();
+            fetchNextQuestion(activeDrillSource);
+          }
+          return;
+        }
+        const leg = handState.legal_actions;
+        if (!leg || handBusy) return;
+        if (k === 'f' && leg.can_fold) {
+          e.preventDefault();
+          submitFullHandAction('fold');
+        } else if (k === 'c') {
+          e.preventDefault();
+          if (leg.can_check) submitFullHandAction('check');
+          else if (leg.call_amount > 0) submitFullHandAction('call');
+        } else if (k === 'r' && (leg.can_bet || leg.can_raise)) {
+          e.preventDefault();
+          submitFullHandAction(leg.can_bet ? 'bet' : 'raise', handState.suggested_bet || leg.min_raise_to);
+        }
+        return;
+      }
+
       if (userPick !== null) {
         if (k === ' ' || k === 'enter') {
           e.preventDefault();
@@ -337,7 +400,18 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, tab, activeDrillSource, userPick, question, fetchNextQuestion, submitAnswer]);
+  }, [
+    open,
+    tab,
+    activeDrillSource,
+    handState,
+    handBusy,
+    submitFullHandAction,
+    userPick,
+    question,
+    fetchNextQuestion,
+    submitAnswer,
+  ]);
 
   const handleSeatClick = (pos: SeatPos) => {
     if (pickRole === 'hero' || (startSpot === 'preflop' && actionType === 'rfi')) {
@@ -630,38 +704,68 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
                 })}
               </div>
 
-              {/* Starting Spot Selector */}
-              <div className="flex flex-col items-center gap-2 w-full">
-                <div className="text-[11px] font-medium text-zinc-400">Başlangıç Noktası</div>
-                <div className="inline-flex bg-[#0e1014] border border-zinc-800 rounded-lg p-1 gap-1">
-                  {(
-                    [
-                      { k: 'preflop', l: 'Preflop' },
-                      { k: 'flop', l: 'Flop' },
-                      { k: 'turn', l: 'Turn' },
-                      { k: 'river', l: 'River' },
-                    ] as const
-                  ).map((opt) => (
+              {/* Starting Spot + Players Mode (2-Way vs 3-Way) */}
+              <div className="flex flex-wrap items-center justify-center gap-5 w-full">
+                <div className="flex flex-col items-center gap-1.5">
+                  <div className="text-[11px] font-medium text-zinc-400">Başlangıç Noktası</div>
+                  <div className="inline-flex bg-[#0e1014] border border-zinc-800 rounded-lg p-1 gap-1">
+                    {(
+                      [
+                        { k: 'preflop', l: 'Preflop' },
+                        { k: 'flop', l: 'Flop' },
+                        { k: 'turn', l: 'Turn' },
+                        { k: 'river', l: 'River' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.k}
+                        type="button"
+                        onClick={() => {
+                          setStartSpot(opt.k);
+                          if (opt.k === 'preflop' && (actionType === 'srp' || actionType === '3bp')) {
+                            setActionType('vs_open');
+                          } else if (opt.k !== 'preflop' && !['srp', '3bp'].includes(actionType)) {
+                            setActionType('srp');
+                          }
+                        }}
+                        className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+                          startSpot === opt.k
+                            ? 'bg-zinc-200 text-zinc-950'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {opt.l}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-col items-center gap-1.5">
+                  <div className="text-[11px] font-medium text-zinc-400">Rakip Sayısı</div>
+                  <div className="inline-flex bg-[#0e1014] border border-zinc-800 rounded-lg p-1 gap-1">
                     <button
-                      key={opt.k}
                       type="button"
-                      onClick={() => {
-                        setStartSpot(opt.k);
-                        if (opt.k === 'preflop' && (actionType === 'srp' || actionType === '3bp')) {
-                          setActionType('vs_open');
-                        } else if (opt.k !== 'preflop' && !['srp', '3bp'].includes(actionType)) {
-                          setActionType('srp');
-                        }
-                      }}
-                      className={`px-4 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
-                        startSpot === opt.k
+                      onClick={() => setPlayersMode('2way')}
+                      className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+                        playersMode === '2way'
                           ? 'bg-zinc-200 text-zinc-950'
                           : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      {opt.l}
+                      1v1 (2-Way)
                     </button>
-                  ))}
+                    <button
+                      type="button"
+                      onClick={() => setPlayersMode('3way')}
+                      className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+                        playersMode === '3way'
+                          ? 'bg-zinc-200 text-zinc-950'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      Çoklu Pot (3-Way)
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -730,8 +834,257 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
             </div>
           )}
 
-          {/* ================= TAB 2B: ACTIVE VISUAL DRILL VIEW ================= */}
-          {tab === 'practice' && activeDrillSource && (
+          {/* ================= TAB 2B: FULL-HAND LIVE STUDY TABLE (Preflop -> River -> Showdown) ================= */}
+          {tab === 'practice' && activeDrillSource && activeDrillSource.kind !== 'review' && (
+            <div className="flex flex-col gap-4 max-w-2xl mx-auto">
+              {/* Top Bar */}
+              <div className="rounded-xl bg-[#181b20] border border-zinc-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveDrillSource(null);
+                      setHandState(null);
+                    }}
+                    className="p-1.5 rounded-md bg-[#101216] hover:bg-zinc-800 border border-zinc-800 text-zinc-300 cursor-pointer"
+                    title="Masa Seçimine Dön"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="font-semibold text-zinc-100 text-xs">{activeDrillSource.title}</span>
+                  {handState && (
+                    <span className="px-2 py-0.5 rounded bg-zinc-800 text-[10px] font-medium text-zinc-300 uppercase">
+                      {handState.phase} · {handState.players_mode === '3way' ? '3-Way' : '2-Way'}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-3 text-xs tabular-nums">
+                  <span className="text-zinc-400">
+                    Doğruluk: <strong className="text-zinc-100">%{accuracyPct}</strong> ({sessionStats.correct}/
+                    {sessionStats.total})
+                  </span>
+                  <span className="text-zinc-400">
+                    Seri: <strong className="text-emerald-400">{sessionStats.streak}</strong>
+                  </span>
+                </div>
+              </div>
+
+              {/* Live 6-Max Full-Hand Oval Table */}
+              <div className="rounded-2xl bg-[#101216] border border-zinc-800 p-5 flex flex-col items-center gap-5">
+                {loadingDrill || !handState ? (
+                  <div className="py-14 text-zinc-500">El hazırlanıyor...</div>
+                ) : (
+                  <>
+                    <div className="relative w-full max-w-[480px] h-[205px] my-4 rounded-[105px] border-2 border-zinc-800 bg-[radial-gradient(ellipse_at_center,_#163829_0%,_#0f261c_80%)] flex flex-col items-center justify-center gap-2 px-4">
+                      <span className="px-3 py-0.5 rounded-full bg-[#0c0e12]/85 border border-zinc-700 text-[11px] font-semibold text-zinc-100 tabular-nums">
+                        Pot: {handState.pot}
+                        {handState.legal_actions && handState.legal_actions.call_amount > 0
+                          ? ` · Görmek için: ${handState.legal_actions.call_amount}`
+                          : ''}
+                      </span>
+
+                      {handState.board.length > 0 ? (
+                        <div className="flex items-center justify-center gap-1.5">
+                          {handState.board.map((c, i) => (
+                            <PlayingCard key={`${c}-${i}`} card={c} fourColor={fourColor} size="sm" />
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-zinc-300/75">Preflop · Tam El Antrenmanı</div>
+                      )}
+
+                      {SEAT_LAYOUT.map(({ pos, style, hasDealer }) => {
+                        const seatObj = handState.seats.find((s) => s.position === pos);
+                        const isH = seatObj?.is_human;
+                        const isFolded = seatObj?.folded;
+                        const isActiveVillain = Boolean(seatObj && !seatObj.is_human && !seatObj.folded);
+                        return (
+                          <div
+                            key={pos}
+                            style={style}
+                            className={`absolute w-12 h-12 rounded-full flex flex-col items-center justify-center text-[10px] font-bold border-2 select-none transition ${
+                              isH
+                                ? 'bg-[#172822] border-emerald-400 text-white'
+                                : isActiveVillain
+                                ? 'bg-[#282017] border-amber-400 text-amber-200'
+                                : 'bg-[#14161a]/80 border-zinc-800 text-zinc-600 opacity-45'
+                            }`}
+                          >
+                            {isH && (
+                              <span className="absolute -top-2 px-1 rounded bg-emerald-500 text-zinc-950 text-[8px] font-black">
+                                SEN
+                              </span>
+                            )}
+                            {seatObj?.last_action && !isFolded && !isH && (
+                              <span className="absolute -top-2.5 px-1.5 rounded bg-amber-400 text-zinc-950 text-[8px] font-black uppercase whitespace-nowrap">
+                                {seatObj.last_action}
+                                {seatObj.last_action_amount > 0 ? ` ${seatObj.last_action_amount}` : ''}
+                              </span>
+                            )}
+                            {hasDealer && (
+                              <span className="absolute -left-1.5 bottom-0 w-3.5 h-3.5 rounded-full bg-zinc-200 text-zinc-950 text-[8px] font-black flex items-center justify-center">
+                                D
+                              </span>
+                            )}
+                            <span>{pos}</span>
+                            {seatObj && !isFolded && (
+                              <span className="text-[8px] font-normal text-zinc-300/80 tabular-nums">
+                                {seatObj.chips}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Showdown Revealed Villains */}
+                    {handState.is_finished && (
+                      <div className="flex flex-wrap items-center justify-center gap-3">
+                        {handState.seats
+                          .filter((s) => !s.is_human && s.hole_cards && s.hole_cards.length === 2)
+                          .map((s) => (
+                            <div
+                              key={s.seat_idx}
+                              className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#181b20] border border-zinc-800"
+                            >
+                              <span className="text-[11px] font-semibold text-amber-300">{s.position}:</span>
+                              <div className="flex gap-1">
+                                {s.hole_cards.map((c, i) => (
+                                  <PlayingCard key={`${c}-${i}`} card={c} fourColor={fourColor} size="xs" />
+                                ))}
+                              </div>
+                            </div>
+                          ))}
+                      </div>
+                    )}
+
+                    {/* Hero Hole Cards */}
+                    <div className="flex items-center justify-center gap-2.5">
+                      {handState.hero_cards.map((c, i) => (
+                        <PlayingCard key={`${c}-${i}`} card={c} fourColor={fourColor} size="lg" />
+                      ))}
+                    </div>
+
+                    {/* Street-by-Street Live GTO Grading Strip */}
+                    {handState.street_grades.length > 0 && (
+                      <div className="w-full max-w-lg flex flex-col gap-1.5">
+                        {handState.street_grades.map((g, i) => (
+                          <div
+                            key={i}
+                            className={`rounded-lg px-3 py-2 border flex flex-wrap items-center justify-between gap-2 text-[11px] ${
+                              g.is_correct
+                                ? 'bg-emerald-950/35 border-emerald-800/50 text-emerald-200'
+                                : 'bg-rose-950/35 border-rose-800/50 text-rose-200'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 font-semibold">
+                              {g.is_correct ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                              ) : (
+                                <XCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                              )}
+                              <span className="uppercase">{g.street}</span>
+                              <span>· Sen: {g.user_action.toUpperCase()} (%{g.chosen_prob})</span>
+                            </div>
+                            <span className="text-zinc-300 tabular-nums">
+                              GTO: <strong>{g.best_action.toUpperCase()}</strong> (%{g.best_prob})
+                              {g.exploitability_badge ? ` · ${g.exploitability_badge}` : ''}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Action Controls OR Next Hand */}
+                    {!handState.is_finished && handState.legal_actions ? (
+                      <div className="grid grid-cols-3 gap-2.5 w-full max-w-md">
+                        <button
+                          type="button"
+                          disabled={handBusy || !handState.legal_actions.can_fold}
+                          onClick={() => submitFullHandAction('fold')}
+                          className="py-2.5 px-4 rounded-lg bg-[#1c1f26] hover:bg-rose-950/70 hover:border-rose-800/70 border border-zinc-800 text-zinc-200 font-semibold text-sm cursor-pointer disabled:opacity-35 transition"
+                        >
+                          Fold <span className="text-xs text-zinc-500 font-normal">(F)</span>
+                        </button>
+
+                        {handState.legal_actions.can_check ? (
+                          <button
+                            type="button"
+                            disabled={handBusy}
+                            onClick={() => submitFullHandAction('check')}
+                            className="py-2.5 px-4 rounded-lg bg-[#1e3a5f] hover:bg-[#254978] border border-blue-800/60 text-zinc-100 font-semibold text-sm cursor-pointer disabled:opacity-40 transition"
+                          >
+                            Check <span className="text-xs text-blue-200/70 font-normal">(C)</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={handBusy || handState.legal_actions.call_amount <= 0}
+                            onClick={() => submitFullHandAction('call')}
+                            className="py-2.5 px-4 rounded-lg bg-[#1e3a5f] hover:bg-[#254978] border border-blue-800/60 text-zinc-100 font-semibold text-sm cursor-pointer disabled:opacity-40 transition"
+                          >
+                            Call {handState.legal_actions.call_amount}{' '}
+                            <span className="text-xs text-blue-200/70 font-normal">(C)</span>
+                          </button>
+                        )}
+
+                        {handState.legal_actions.can_bet || handState.legal_actions.can_raise ? (
+                          <button
+                            type="button"
+                            disabled={handBusy}
+                            onClick={() => {
+                              const leg = handState.legal_actions!;
+                              const tgt = Math.max(
+                                leg.min_raise_to,
+                                Math.min(leg.max_raise_to, handState.suggested_bet || leg.min_raise_to)
+                              );
+                              submitFullHandAction(leg.can_bet ? 'bet' : 'raise', tgt);
+                            }}
+                            className="py-2.5 px-4 rounded-lg bg-[#195338] hover:bg-[#1f6645] border border-emerald-700/60 text-white font-semibold text-sm cursor-pointer disabled:opacity-40 transition"
+                          >
+                            {handState.legal_actions.can_bet ? 'Bet' : 'Raise'}{' '}
+                            {Math.max(
+                              handState.legal_actions.min_raise_to,
+                              Math.min(
+                                handState.legal_actions.max_raise_to,
+                                handState.suggested_bet || handState.legal_actions.min_raise_to
+                              )
+                            )}{' '}
+                            <span className="text-xs text-emerald-200/75 font-normal">(R)</span>
+                          </button>
+                        ) : (
+                          <div className="py-2.5 px-4 rounded-lg bg-[#14161a] border border-zinc-800 text-zinc-500 text-xs flex items-center justify-center">
+                            Raise Kapalı
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="w-full max-w-md flex flex-col items-center gap-2.5">
+                        {handState.winners && handState.winners.length > 0 && (
+                          <div className="text-xs font-semibold text-amber-300">
+                            {handState.winners
+                              .map((w) => `${w.name} +${w.amount} çip (${w.hand_name})`)
+                              .join(' · ')}
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => fetchNextQuestion(activeDrillSource)}
+                          className="w-full py-2.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          Sonraki Tam El (Space)
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ================= TAB 2C: SINGLE-SPOT MISTAKE REVIEW DRILL ================= */}
+          {tab === 'practice' && activeDrillSource && activeDrillSource.kind === 'review' && (
             <div className="flex flex-col gap-4 max-w-2xl mx-auto">
               {/* Top Bar */}
               <div className="rounded-xl bg-[#181b20] border border-zinc-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">

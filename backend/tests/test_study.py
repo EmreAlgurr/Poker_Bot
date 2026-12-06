@@ -126,3 +126,59 @@ def test_study_mistake_persistence_and_resolution(tmp_path):
     summary2 = st2.get_summary_and_mistakes("all")
     assert summary2["stats"]["unresolved_count"] == 1
     assert summary2["stats"]["resolved_count"] == 1
+
+
+
+def test_full_hand_study_2way_and_3way():
+    client = TestClient(app)
+
+    # 1. Start a 2-way Preflop BB vs BTN full hand and play through streets until finished
+    r1 = client.post(
+        "/api/study/hand/start",
+        json={
+            "hero_pos": "BB",
+            "villain_pos": "BTN",
+            "starting_spot": "preflop",
+            "action_type": "vs_open",
+            "players_mode": "2way",
+        },
+    )
+    assert r1.status_code == 200
+    st = r1.json()
+    assert st["hero_pos"] == "BB"
+    assert st["phase"] == "preflop"
+    assert st["is_finished"] is False
+    sid = st["study_id"]
+
+    # Call preflop -> should advance to flop (or showdown if all-in)
+    steps = 0
+    while not st["is_finished"] and steps < 10:
+        leg = st["legal_actions"]
+        assert leg is not None
+        act = "check" if leg["can_check"] else "call"
+        ra = client.post(f"/api/study/hand/{sid}/action", json={"action": act, "amount": 0})
+        assert ra.status_code == 200
+        body = ra.json()
+        assert body["grade"]["best_action"] in ("raise", "call", "fold")
+        st = body["state"]
+        steps += 1
+    assert st["is_finished"] is True
+    assert len(st["street_grades"]) >= 1
+
+    # 2. Start a 3-way Multiway Flop SRP study hand
+    r3 = client.post(
+        "/api/study/hand/start",
+        json={
+            "hero_pos": "BB",
+            "villain_pos": "BTN",
+            "starting_spot": "flop",
+            "action_type": "srp",
+            "players_mode": "3way",
+        },
+    )
+    assert r3.status_code == 200
+    st3 = r3.json()
+    assert st3["players_mode"] == "3way"
+    assert len(st3["board"]) == 3
+    active_seats = [s for s in st3["seats"] if not s["folded"]]
+    assert len(active_seats) >= 2

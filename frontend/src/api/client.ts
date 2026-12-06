@@ -14,8 +14,10 @@ import type {
   SixMaxPreset,
   StudyChartData,
   StudyDrillQuestion,
+  StudyHandState,
   StudyMistakesResponse,
   StudySpotSummary,
+  StudyStreetGrade,
 } from '../types/poker';
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -194,5 +196,24 @@ export const api = {
   clearResolvedMistakes: () =>
     request<{ removed: number }>('/api/study/mistakes/clear-resolved', {
       method: 'POST',
+    }),
+
+  startStudyHand: (cfg: {
+    hero_pos?: string;
+    villain_pos?: string | null;
+    starting_spot?: string;
+    action_type?: string;
+    players_mode?: '2way' | '3way';
+    module_id?: string | null;
+  }) =>
+    request<StudyHandState>('/api/study/hand/start', {
+      method: 'POST',
+      body: JSON.stringify(cfg),
+    }),
+
+  submitStudyHandAction: (studyId: string, action: string, amount = 0) =>
+    request<{ grade: StudyStreetGrade; state: StudyHandState }>(`/api/study/hand/${studyId}/action`, {
+      method: 'POST',
+      body: JSON.stringify({ action, amount }),
     }),
 };

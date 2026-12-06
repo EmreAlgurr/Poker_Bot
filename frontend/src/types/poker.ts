@@ -516,3 +516,38 @@ export interface StudyMistakesResponse {
   }[];
   mistakes: SavedMistake[];
 }
+
+export interface StudyStreetGrade {
+  street: string;
+  user_action: 'raise' | 'call' | 'fold';
+  best_action: 'raise' | 'call' | 'fold';
+  chosen_prob: number;
+  best_prob: number;
+  probs: { raise: number; call: number; fold: number };
+  is_correct: boolean;
+  hand_label: string;
+  exploitability_badge?: string | null;
+  pot: number;
+  to_call: number;
+}
+
+export interface StudyHandState {
+  study_id: string;
+  title: string;
+  spot_id: string;
+  module_id: string | null;
+  players_mode: '2way' | '3way';
+  hero_pos: string;
+  villain_positions: string[];
+  phase: string;
+  pot: number;
+  big_blind: number;
+  board: string[];
+  hero_cards: string[];
+  seats: SeatState[];
+  legal_actions: LegalActions | null;
+  winners: WinnerInfo[];
+  is_finished: boolean;
+  street_grades: StudyStreetGrade[];
+  suggested_bet: number;
+}

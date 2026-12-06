@@ -49,6 +49,12 @@ from bot_ai.ollama_coach import (
 )
 from bot_ai.opponent_model import OpponentModel
 from bot_ai.profiles import BOT_PROFILES, SIX_MAX_PRESETS
+from bot_ai.study_session import (
+    StudyHandSession,
+    apply_study_hand_action,
+    create_study_hand_session,
+    serialize_study_hand_state,
+)
 from poker_engine.cards import cards_to_strs
 from poker_engine.game import PokerTable
 from storage.hand_history import HandHistoryStore
@@ -223,6 +229,7 @@ history_store = HandHistoryStore(HISTORY_PATH, max_hands=200)
 study_store = StudyMistakeStore(STUDY_STORE_PATH)
 benchmark_store = BenchmarkStore(DEFAULT_BENCHMARK_PATH, max_runs=50)
 games: Dict[str, GameSession] = {}
+study_sessions: Dict[str, StudyHandSession] = {}
 train_status = _TrainStatus()
 bench_status = _BenchmarkStatus()
 
@@ -893,6 +900,82 @@ def study_delete_mistake(mistake_id: str) -> Dict[str, Any]:
 def study_clear_resolved() -> Dict[str, Any]:
     removed = study_store.clear_resolved()
     return {"removed": removed}
+
+
+class StudyHandStartRequest(BaseModel):
+    hero_pos: str = "BB"
+    villain_pos: Optional[str] = "BTN"
+    starting_spot: str = "preflop"  # preflop | flop | turn | river
+    action_type: str = "vs_open"    # rfi | vs_open | vs_3bet | vs_4bet | srp | 3bp
+    players_mode: str = "2way"      # 2way | 3way
+    module_id: Optional[str] = None
+
+
+class StudyHandActionRequest(BaseModel):
+    action: str = Field(pattern="^(fold|check|call|bet|raise|all_in)$")
+    amount: int = 0
+
+
+@app.post("/api/study/hand/start")
+def study_hand_start(req: StudyHandStartRequest) -> Dict[str, Any]:
+    try:
+        sess = create_study_hand_session(
+            blueprint=blueprint,
+            hero_pos=req.hero_pos,
+            villain_pos=req.villain_pos,
+            starting_spot=req.starting_spot,
+            action_type=req.action_type,
+            players_mode=req.players_mode,
+            module_id=req.module_id,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    study_sessions[sess.study_id] = sess
+    # Keep session cache bounded
+    if len(study_sessions) > 60:
+        oldest = next(iter(study_sessions))
+        study_sessions.pop(oldest, None)
+    return serialize_study_hand_state(sess)
+
+
+@app.post("/api/study/hand/{study_id}/action")
+def study_hand_action(study_id: str, req: StudyHandActionRequest) -> Dict[str, Any]:
+    sess = study_sessions.get(study_id)
+    if sess is None:
+        raise HTTPException(status_code=404, detail="Study eli bulunamadı")
+    try:
+        grade, state = apply_study_hand_action(sess, req.action, req.amount, blueprint)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # Automatically persist every street decision & mistake to disk
+    ctx_txt = (
+        f"{sess.title} · {grade['street'].title()} · Pot {grade['pot']}"
+        + (f" · Bet {grade['to_call']}" if grade["to_call"] > 0 else "")
+    )
+    study_store.record_drill_attempt(
+        spot_id=sess.spot_id,
+        title=f"{sess.title} ({grade['street'].title()})",
+        mode=grade["street"],
+        hero_pos=sess.hero_pos,
+        villain_pos=sess.villain_positions[0] if sess.villain_positions else None,
+        user_action=grade["user_action"],
+        best_action=grade["best_action"],
+        probs=grade["probs"],
+        is_correct=grade["is_correct"],
+        hero_cards=grade["hero_cards"],
+        board=grade["board"],
+        hand_key=grade["hand_label"] if grade["street"] == "preflop" else None,
+        hand_detail=grade["hand_label"],
+        pot=grade["pot"],
+        to_call=grade["to_call"],
+        facing_bet=grade["facing_bet"],
+        can_call=grade["can_call"],
+        action_context=ctx_txt,
+        module_id=sess.module_id,
+    )
+    return {"grade": grade, "state": state}
 
 
 @app.get("/api/study/drill/river")
