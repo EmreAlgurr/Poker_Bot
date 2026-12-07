@@ -64,12 +64,13 @@ function cellKey(r: number, c: number): string {
 function cellBackground(p: { raise: number; call: number; fold: number }): React.CSSProperties {
   const r = p.raise;
   const c = p.call;
-  if (r >= 99) return { background: '#195338' };
-  if (c >= 99) return { background: '#1e3a5f' };
-  if (r === 0 && c === 0) return { background: '#16191f' };
+  // Universal GTO Wizard / Solver palette: Red = Raise, Green = Call, Steel Blue = Fold
+  if (r >= 99) return { background: '#b83232' };
+  if (c >= 99) return { background: '#277a4b' };
+  if (r === 0 && c === 0) return { background: '#264264' };
   const cEnd = r + c;
   return {
-    background: `linear-gradient(90deg, #195338 0% ${r}%, #1e3a5f ${r}% ${cEnd}%, #16191f ${cEnd}% 100%)`,
+    background: `linear-gradient(90deg, #b83232 0% ${r}%, #277a4b ${r}% ${cEnd}%, #264264 ${cEnd}% 100%)`,
   };
 }
 
@@ -513,9 +514,9 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
           <div className="min-w-0">
             <div className="font-semibold text-xs text-zinc-100 truncate">{chart.title}</div>
             <div className="flex items-center gap-2.5 text-[10px] tabular-nums mt-0.5">
-              <span className="text-emerald-400">R %{chart.summary.raise_pct}</span>
-              {chart.can_call && <span className="text-blue-300">C %{chart.summary.call_pct}</span>}
-              <span className="text-zinc-500">F %{chart.summary.fold_pct}</span>
+              <span className="text-rose-400 font-medium">R %{chart.summary.raise_pct}</span>
+              {chart.can_call && <span className="text-emerald-400 font-medium">C %{chart.summary.call_pct}</span>}
+              <span className="text-sky-300/80">F %{chart.summary.fold_pct}</span>
             </div>
           </div>
           {highlightHandKey && chart.chart[highlightHandKey] && (
@@ -540,8 +541,8 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
                     isHi
                       ? 'border-white ring-1 ring-white text-white font-bold z-10 scale-110'
                       : probs.fold < 100
-                      ? 'border-white/10 text-zinc-100'
-                      : 'border-zinc-800/60 text-zinc-600'
+                      ? 'border-black/25 text-white'
+                      : 'border-black/25 text-sky-100/75'
                   }`}
                 >
                   {key}
@@ -1619,17 +1620,17 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
                     </div>
                     <div className="flex items-center gap-3 text-[11px] tabular-nums">
                       <span className="flex items-center gap-1.5 text-zinc-200">
-                        <span className="w-2.5 h-2.5 rounded-sm bg-[#195338]" />
+                        <span className="w-2.5 h-2.5 rounded-sm bg-[#b83232]" />
                         Raise %{chartData.summary.raise_pct}
                       </span>
                       {chartData.can_call && (
                         <span className="flex items-center gap-1.5 text-zinc-200">
-                          <span className="w-2.5 h-2.5 rounded-sm bg-[#1e3a5f]" />
+                          <span className="w-2.5 h-2.5 rounded-sm bg-[#277a4b]" />
                           Call %{chartData.summary.call_pct}
                         </span>
                       )}
-                      <span className="flex items-center gap-1.5 text-zinc-400">
-                        <span className="w-2.5 h-2.5 rounded-sm bg-[#16191f] border border-zinc-700" />
+                      <span className="flex items-center gap-1.5 text-zinc-300">
+                        <span className="w-2.5 h-2.5 rounded-sm bg-[#264264]" />
                         Fold %{chartData.summary.fold_pct}
                       </span>
                     </div>
@@ -1652,8 +1653,8 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
                               isHovered
                                 ? 'border-white text-white scale-105 z-10'
                                 : probs.fold < 100
-                                ? 'border-white/10 text-zinc-100'
-                                : 'border-zinc-800/70 text-zinc-500'
+                                ? 'border-black/25 text-white'
+                                : 'border-black/25 text-sky-100/80'
                             }`}
                           >
                             {key}
@@ -1670,11 +1671,11 @@ export const StudyModal: React.FC<StudyModalProps> = ({ open, fourColor, onClose
                       </span>
                       {activeHoverProbs && (
                         <div className="flex items-center gap-3 text-xs tabular-nums">
-                          <span className="text-emerald-400 font-semibold">Raise %{activeHoverProbs.raise}</span>
+                          <span className="text-rose-400 font-semibold">Raise %{activeHoverProbs.raise}</span>
                           {chartData.can_call && (
-                            <span className="text-blue-300 font-semibold">Call %{activeHoverProbs.call}</span>
+                            <span className="text-emerald-400 font-semibold">Call %{activeHoverProbs.call}</span>
                           )}
-                          <span className="text-zinc-400">Fold %{activeHoverProbs.fold}</span>
+                          <span className="text-sky-300">Fold %{activeHoverProbs.fold}</span>
                         </div>
                       )}
                     </div>
