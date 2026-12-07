@@ -751,6 +751,7 @@ EXPORT void cpp_v6_query(
     int street,
     int pos_or_ip,
     int multiway,
+    int pot_3bp,
     int bucket,
     int tex,
     int spr_b,
@@ -760,7 +761,7 @@ EXPORT void cpp_v6_query(
 ) {
     std::lock_guard<std::mutex> lock(poker_cpp::global_v6_mutex());
     const auto& trainer = poker_cpp::global_v6_store();
-    *out_res = trainer.query(street, pos_or_ip, multiway, bucket, tex, spr_b, facing_state, legal_mask);
+    *out_res = trainer.query(street, pos_or_ip, multiway, pot_3bp, bucket, tex, spr_b, facing_state, legal_mask);
 }
 
 } // extern "C"

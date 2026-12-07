@@ -120,16 +120,23 @@ inline int postflop_bucket_v6_24(int h0, int h1, const int* board, const BoardMe
     return strength * 3 + aux; // 0..23
 }
 
-// v6 Compact-Pro packed uint64_t infoset key (~25k-45k total infosets across all 4 streets!):
+// v6-XL Sweet-Spot 6-Max packed uint64_t infoset key (~90k-130k reachable infosets across all 4 streets!):
+// Designed specifically for 3-10 hour training (2B-8B 6-Max hands -> 20,000-60,000+ visits/infoset!):
+//
 // Preflop (street==0):
-//   pos (0..5: UTG..BB), bucket (0..168 exact!), pot_type (0..3: unopened/vs-open/vs-3bet/vs-4bet+), legal_mask
+//   pos (0..5: UTG..BB), has_callers (0=unopened/HU, 1=squeeze/multiway), bucket (0..168 exact!),
+//   pot_type (0=unopened, 1=vs-open, 2=vs-3bet, 3=vs-4bet+), legal_mask
 // Postflop (street==1..3):
-//   pos_ip (0=OOP, 1=IP), multiway (0=HU, 1=3+way), bucket (0..23), tex (0=dry, 1=wet/paired, 2=monotone),
-//   spr_b (0=short <4, 1=deep >=4), facing (0=unbet/checked, 1=facing-small, 2=facing-big/raise), legal_mask
+//   pos_ip (0=OOP, 1=IP), multiway (0=HU, 1=3+way), pot_3bp (0=SRP, 1=3BP/4BP),
+//   bucket (0..63 = 16 strength x 4 draw/blocker via postflop_bucket_2d_64!),
+//   tex (0=dry, 1=paired, 2=two-tone/connected, 3=monotone),
+//   spr_b (0=short <3, 1=med 3..7, 2=deep >7),
+//   facing (0=unbet/checked, 1=facing-small, 2=facing-big, 3=facing-raise), legal_mask
 inline uint64_t pack_v6_key(
     int street,
     int pos_or_ip,
     int multiway,
+    int pot_3bp,
     int bucket,
     int tex,
     int spr_b,
@@ -139,18 +146,19 @@ inline uint64_t pack_v6_key(
     return (static_cast<uint64_t>(street & 3))
          | (static_cast<uint64_t>(pos_or_ip & 7) << 2)
          | (static_cast<uint64_t>(multiway & 1) << 5)
-         | (static_cast<uint64_t>(bucket & 255) << 6)
-         | (static_cast<uint64_t>(tex & 3) << 14)
-         | (static_cast<uint64_t>(spr_b & 1) << 16)
-         | (static_cast<uint64_t>(facing_state & 3) << 17)
-         | (static_cast<uint64_t>(legal_mask & 31) << 19);
+         | (static_cast<uint64_t>(pot_3bp & 1) << 6)
+         | (static_cast<uint64_t>(bucket & 255) << 7)
+         | (static_cast<uint64_t>(tex & 3) << 15)
+         | (static_cast<uint64_t>(spr_b & 3) << 17)
+         | (static_cast<uint64_t>(facing_state & 3) << 19)
+         | (static_cast<uint64_t>(legal_mask & 31) << 21);
 }
 
 class CppMCCFR6MaxV6Trainer {
 public:
     static constexpr int NUM_SEATS = 6;    // 0=UTG, 1=HJ, 2=CO, 3=BTN, 4=SB, 5=BB
     static constexpr int STACK_SIZE = 200; // 100 BB (SB=1, BB=2)
-    static constexpr uint32_t CKPT_MAGIC = 0x504B4336u; // "PKC6"
+    static constexpr uint32_t CKPT_MAGIC = 0x504B4337u; // "PKC7" (v6-XL 64-bucket + SRP/3BP + Squeeze)
 
     std::unordered_map<uint64_t, CFRNodeV4> nodes;
     int64_t total_iterations = 0;
@@ -316,6 +324,7 @@ public:
         int street,
         int pos_or_ip,
         int multiway,
+        int pot_3bp,
         int bucket,
         int tex,
         int spr_b,
@@ -325,24 +334,34 @@ public:
         V4QueryResult qr{};
         if (nodes.empty()) return qr;
 
-        uint64_t k = pack_v6_key(street, pos_or_ip, multiway, bucket, tex, spr_b, facing_state, legal_mask);
+        uint64_t k = pack_v6_key(street, pos_or_ip, multiway, pot_3bp, bucket, tex, spr_b, facing_state, legal_mask);
         auto it = nodes.find(k);
         if (it != nodes.end()) {
             fill_query_result(qr, it->second, 1);
             return qr;
         }
-        // Fallback 1: flip SPR bucket
-        uint64_t k2 = pack_v6_key(street, pos_or_ip, multiway, bucket, tex, 1 - (spr_b & 1), facing_state, legal_mask);
-        auto it2 = nodes.find(k2);
-        if (it2 != nodes.end()) {
-            fill_query_result(qr, it2->second, 2);
-            return qr;
+        // Fallback 1: neighboring SPR buckets
+        for (int s = 0; s < 3; ++s) {
+            if (s == spr_b) continue;
+            uint64_t k2 = pack_v6_key(street, pos_or_ip, multiway, pot_3bp, bucket, tex, s, facing_state, legal_mask);
+            auto it2 = nodes.find(k2);
+            if (it2 != nodes.end()) {
+                fill_query_result(qr, it2->second, 2);
+                return qr;
+            }
         }
-        // Fallback 2: relax multiway flag
-        uint64_t k3 = pack_v6_key(street, pos_or_ip, 1 - (multiway & 1), bucket, tex, spr_b, facing_state, legal_mask);
+        // Fallback 2: relax pot_3bp
+        uint64_t k3 = pack_v6_key(street, pos_or_ip, multiway, 1 - (pot_3bp & 1), bucket, tex, spr_b, facing_state, legal_mask);
         auto it3 = nodes.find(k3);
         if (it3 != nodes.end()) {
             fill_query_result(qr, it3->second, 2);
+            return qr;
+        }
+        // Fallback 3: relax multiway flag
+        uint64_t k4 = pack_v6_key(street, pos_or_ip, 1 - (multiway & 1), pot_3bp, bucket, tex, spr_b, facing_state, legal_mask);
+        auto it4 = nodes.find(k4);
+        if (it4 != nodes.end()) {
+            fill_query_result(qr, it4->second, 2);
             return qr;
         }
         return qr;
@@ -361,7 +380,8 @@ private:
         int current_bet;
         int raises_on_street;
         int preflop_raises;
-        int last_bet_big; // 0=none/check, 1=small, 2=big/raise
+        int preflop_callers;
+        int last_bet_big; // 0=none/check, 1=small-bet, 2=big-bet, 3=raise/check-raise
     };
 
     static void fill_query_result(V4QueryResult& qr, const CFRNodeV4& nd, int found_flag) {
@@ -510,14 +530,16 @@ private:
         uint64_t key = 0;
         if (st.street == 0) {
             int pot_t = std::min(3, st.preflop_raises);
-            key = pack_v6_key(0, actor, 0, buckets[actor][0], 0, 0, pot_t, lmask);
+            int has_call = (st.preflop_callers > 0) ? 1 : 0;
+            key = pack_v6_key(0, actor, has_call, 0, buckets[actor][0], 0, 0, pot_t, lmask);
         } else {
             int ip_flag = is_actor_ip_postflop(st, actor);
             int mw_flag = (live >= 3) ? 1 : 0;
-            int tex3 = (textures[st.street] == 3) ? 2 : ((textures[st.street] == 0) ? 0 : 1);
-            int spr_b = (st.pot > 0 && my_stack < st.pot * 4) ? 0 : 1;
-            int facing = (to_call == 0) ? 0 : ((st.last_bet_big >= 2) ? 2 : 1);
-            key = pack_v6_key(st.street, ip_flag, mw_flag, buckets[actor][st.street], tex3, spr_b, facing, lmask);
+            int pot_3bp = (st.preflop_raises >= 2) ? 1 : 0;
+            int tex4 = textures[st.street] & 3;
+            int spr_b = compute_spr_bucket(my_stack, st.pot); // 0=short <3, 1=med 3..8, 2=deep >8
+            int facing = (to_call == 0) ? 0 : std::min(3, std::max(1, st.last_bet_big));
+            key = pack_v6_key(st.street, ip_flag, mw_flag, pot_3bp, buckets[actor][st.street], tex4, spr_b, facing, lmask);
         }
 
         auto& node = lmap[key];
@@ -540,6 +562,7 @@ private:
                 ns.bets[actor] += add;
                 ns.contrib[actor] += add;
                 ns.pot += add;
+                if (ns.street == 0 && to_call > 0) ns.preflop_callers += 1;
             } else {
                 int add = bet_target_v6(act, st, to_call);
                 ns.stacks[actor] -= add;
@@ -550,7 +573,7 @@ private:
                     ns.current_bet = ns.bets[actor];
                     ns.raises_on_street += 1;
                     if (ns.street == 0) ns.preflop_raises += 1;
-                    ns.last_bet_big = (act >= 3 || ns.raises_on_street >= 2) ? 2 : 1;
+                    ns.last_bet_big = (ns.raises_on_street >= 2) ? 3 : ((act >= 3) ? 2 : 1);
                 }
             }
 
@@ -641,9 +664,9 @@ private:
                 int c0 = deck[p * 2];
                 int c1 = deck[p * 2 + 1];
                 buckets[p][0] = preflop_exact_169(c0, c1);
-                buckets[p][1] = postflop_bucket_v6_24(c0, c1, board, m_fl);
-                buckets[p][2] = postflop_bucket_v6_24(c0, c1, board, m_tu);
-                buckets[p][3] = postflop_bucket_v6_24(c0, c1, board, m_ri);
+                buckets[p][1] = postflop_bucket_2d_64(c0, c1, board, m_fl);
+                buckets[p][2] = postflop_bucket_2d_64(c0, c1, board, m_tu);
+                buckets[p][3] = postflop_bucket_2d_64(c0, c1, board, m_ri);
                 evals[p] = evaluate_7(c0, c1, board[0], board[1], board[2], board[3], board[4]);
             }
 
@@ -663,6 +686,7 @@ private:
             root.current_bet = 2;
             root.raises_on_street = 0;
             root.preflop_raises = 0;
+            root.preflop_callers = 0;
             root.last_bet_big = 0;
 
             double weight = static_cast<double>(my_start_iter + it) * 1e-4;

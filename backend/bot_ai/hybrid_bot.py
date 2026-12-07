@@ -401,10 +401,15 @@ def decide_action(
             b169 = cpp_preflop_exact_169(seat.hole_cards[0], seat.hole_cards[1])
             lmask = _v4_legal_mask(legal, eff_stack, table.pot, 0)
             pos_i = _POS_TO_6MAX_IDX.get(position, 3)
+            pre_calls = sum(
+                1 for ev in table.hand_events
+                if ev.kind == "action" and ev.street == "preflop" and ev.action == "call"
+            )
             v6_hit = cpp_v6_query(
                 street=0,
                 pos_or_ip=pos_i,
-                multiway=0,
+                multiway=1 if pre_calls > 0 else 0,
+                pot_3bp=0,
                 bucket=b169,
                 tex=0,
                 spr_b=0,
@@ -595,17 +600,29 @@ def decide_action(
     # Query MCCFR Blueprint (prefer converged v6 Compact-Pro 6-Max blueprint on 6-Max tables, v3 on 1v1 HU!)
     v6_post_hit = None
     if profile.key == "gto_pro" and len(table.seats) > 2 and is_cpp_v6_available() and ensure_v6_loaded():
-        b24, t24 = cpp_postflop_bucket_v6_24(seat.hole_cards[0], seat.hole_cards[1], table.board)
+        b64, t64 = cpp_postflop_bucket_2d_64(seat.hole_cards[0], seat.hole_cards[1], table.board)
         lmask = _v4_legal_mask(legal, eff_stack, table.pot, street_idx)
-        tex3 = 2 if t24 == 3 else (0 if t24 == 0 else 1)
-        spr_b = 0 if (table.pot > 0 and eff_stack < table.pot * 4) else 1
-        facing_s = 0 if legal.can_check else (2 if legal.call_amount >= table.pot * 0.50 else 1)
+        spr_b = _v4_spr_bucket(eff_stack, table.pot)
+        pot_3bp = 1 if facing_raises_pre >= 2 else 0
+        street_raises = sum(
+            1 for ev in table.hand_events
+            if ev.kind == "action" and ev.street == table.phase and ev.action in ("bet", "raise", "all_in")
+        )
+        if legal.can_check:
+            facing_s = 0
+        elif street_raises >= 2:
+            facing_s = 3
+        elif legal.call_amount >= table.pot * 0.50:
+            facing_s = 2
+        else:
+            facing_s = 1
         v6_post_hit = cpp_v6_query(
             street=street_idx,
             pos_or_ip=1 if is_ip else 0,
             multiway=1 if num_opp >= 2 else 0,
-            bucket=b24,
-            tex=tex3,
+            pot_3bp=pot_3bp,
+            bucket=b64,
+            tex=t64 & 3,
             spr_b=spr_b,
             facing_state=facing_s,
             legal_mask=lmask,
