@@ -773,16 +773,16 @@ private:
             int call_id = add_terminal(false, -1, n_inv0, n_inv1);
             push_act(1, static_cast<int>(std::llround(call_amt)), call_id);
 
-            // 3. Raise / All-In (cap raises at 2 to keep subgame compact and fast)
+            // 3. Raise / 3-Bet / All-In (allow full Bet -> Raise -> 3-Bet/All-In!)
             double max_add = std::min(my_stack, to_call + opp_stack);
             double min_add = std::max(to_call + static_cast<double>(min_raise_add), to_call * 2.0);
-            if (raises < 2 && max_add > to_call + 0.5) {
+            if (raises < 3 && max_add > to_call + 0.5) {
                 double pot_after_call = cur_pot + to_call;
                 std::vector<double> targets;
                 if (raises == 1) {
                     targets.push_back(to_call + pot_after_call * 0.65);
                 }
-                targets.push_back(max_add); // all-in
+                targets.push_back(max_add); // all-in (on 3-bet / jam)
 
                 std::vector<int> uniq_adds;
                 for (double tgt : targets) {

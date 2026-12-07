@@ -62,11 +62,12 @@ def main() -> None:
     )
     t0 = time.perf_counter()
 
+    base_seed = int(time.time_ns() & 0xFFFFFFFF)
     for r in range(rounds):
         st = cpp_v6_train(
             iterations=per_round,
             num_threads=args.threads,
-            seed=7600 + r * 1019,
+            seed=(base_seed ^ (7600 + r * 1019)),
             reset_from_scratch=(args.reset and r == 0),
         )
         spd = st["iterations_added"] / max(0.01, st["elapsed_seconds"])
