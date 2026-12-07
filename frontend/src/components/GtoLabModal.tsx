@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Award, CheckCircle2, TrendingUp, Users, User, X } from 'lucide-react';
+import { Award, CheckCircle2, TrendingUp, X } from 'lucide-react';
 import { api } from '../api/client';
-import type { BenchmarkMode, BenchmarkResult, BenchmarkStatus } from '../types/poker';
+import type { BenchmarkResult, BenchmarkStatus } from '../types/poker';
 
 interface GtoLabModalProps {
   open: boolean;
@@ -23,9 +23,7 @@ export const GtoLabModal: React.FC<GtoLabModalProps> = ({
   onBlueprintUpdated,
 }) => {
   const [benchStatus, setBenchStatus] = useState<BenchmarkStatus | null>(null);
-  const [mode, setMode] = useState<BenchmarkMode>('6max_v6');
   const [deals6Max, setDeals6Max] = useState(200);
-  const [pairsHu, setPairsHu] = useState(500);
   const [error, setError] = useState('');
 
   const refreshBenchmark = () => {
@@ -56,8 +54,7 @@ export const GtoLabModal: React.FC<GtoLabModalProps> = ({
   const startBenchmark = async () => {
     setError('');
     try {
-      const count = mode === '6max_v6' ? deals6Max : pairsHu;
-      await api.startBenchmark(count, mode);
+      await api.startBenchmark(deals6Max, '6max_v6');
       refreshBenchmark();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Benchmark başlatılamadı');
@@ -65,8 +62,8 @@ export const GtoLabModal: React.FC<GtoLabModalProps> = ({
   };
 
   const allHistory: BenchmarkResult[] = benchStatus?.history ?? [];
-  const modeHistory = allHistory.filter((r) => (r.mode ?? 'heads_up') === mode);
-  const latest = modeHistory[0] ?? null;
+  const history6Max = allHistory.filter((r) => r.mode === '6max_v6');
+  const latest = history6Max[0] ?? null;
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
@@ -89,36 +86,6 @@ export const GtoLabModal: React.FC<GtoLabModalProps> = ({
           </button>
         </div>
 
-        {/* Mode Tabs */}
-        <div className="px-5 pt-4 flex items-center gap-2">
-          <button
-            type="button"
-            disabled={benchStatus?.running}
-            onClick={() => setMode('6max_v6')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 border cursor-pointer transition-colors disabled:opacity-50 ${
-              mode === '6max_v6'
-                ? 'bg-emerald-950/60 border-emerald-700/70 text-emerald-200'
-                : 'bg-[#101216] border-zinc-800 text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5" />
-            6-Max v6.1 Arena (Gerçek Motor)
-          </button>
-          <button
-            type="button"
-            disabled={benchStatus?.running}
-            onClick={() => setMode('heads_up')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 border cursor-pointer transition-colors disabled:opacity-50 ${
-              mode === 'heads_up'
-                ? 'bg-amber-950/60 border-amber-700/70 text-amber-200'
-                : 'bg-[#101216] border-zinc-800 text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <User className="w-3.5 h-3.5" />
-            1v1 Heads-Up (Eski v3)
-          </button>
-        </div>
-
         {/* Body */}
         <div className="p-5 overflow-y-auto flex flex-col gap-4 text-xs">
           {error && (
@@ -127,51 +94,29 @@ export const GtoLabModal: React.FC<GtoLabModalProps> = ({
             </div>
           )}
 
-          {mode === '6max_v6' ? (
-            <p className="text-zinc-400 leading-relaxed">
-              <strong className="text-emerald-300">6-Max v6.1 Ayna Rotasyonu (Zero-Sum Duplicate):</strong>{' '}
-              Aynı deste 6 koltuğa sırayla döndürülür; <strong className="text-zinc-200">HoldemGTO v6.1</strong>{' '}
-              her pozisyonda (<code className="text-zinc-300">UTG→BB</code>) 5 referans rakibe karşı test
-              edilir. Gece eğitimi sonrası yeni <code className="text-zinc-300">v6.1</code> checkpoint&apos;i
-              otomatik yüklenir.
-            </p>
-          ) : (
-            <p className="text-zinc-400 leading-relaxed">
-              <strong className="text-zinc-200">1v1 Heads-Up Duplicate:</strong> Eski 1v1{' '}
-              <code className="text-zinc-300">v3</code> blueprint&apos;ini (6.930 infoset) aynı desteyle koltuk
-              değiştirerek 5 referans rakibe karşı ölçer.
-            </p>
-          )}
+          <p className="text-zinc-400 leading-relaxed">
+            <strong className="text-emerald-300">6-Max v6.1 Ayna Rotasyonu (Zero-Sum Duplicate):</strong>{' '}
+            Aynı deste 6 koltuğa sırayla döndürülür; <strong className="text-zinc-200">HoldemGTO v6.1</strong>{' '}
+            her pozisyonda (<code className="text-zinc-300">UTG→BB</code>) 5 referans rakibe karşı test
+            edilir. Gece eğitimi sonrası yeni <code className="text-zinc-300">v6.1</code> checkpoint&apos;i
+            otomatik yüklenir.
+          </p>
 
           {/* Run Controls */}
           <div className="bg-[#101216] border border-zinc-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <span className="font-semibold text-zinc-300">Test Boyutu:</span>
-              {mode === '6max_v6' ? (
-                <select
-                  value={deals6Max}
-                  disabled={benchStatus?.running}
-                  onChange={(e) => setDeals6Max(Number(e.target.value))}
-                  className="bg-[#181b20] border border-zinc-700 rounded-lg px-3 py-1.5 text-zinc-100"
-                >
-                  <option value={100}>Hızlı — 100 Dağıtım/Masa (3,000 duplicate el · ~16sn)</option>
-                  <option value={200}>Standart — 200 Dağıtım/Masa (6,000 duplicate el · ~32sn)</option>
-                  <option value={400}>Hassas — 400 Dağıtım/Masa (12,000 duplicate el · ~1dk)</option>
-                  <option value={800}>Pro — 800 Dağıtım/Masa (24,000 duplicate el · ~2dk)</option>
-                </select>
-              ) : (
-                <select
-                  value={pairsHu}
-                  disabled={benchStatus?.running}
-                  onChange={(e) => setPairsHu(Number(e.target.value))}
-                  className="bg-[#181b20] border border-zinc-700 rounded-lg px-3 py-1.5 text-zinc-100"
-                >
-                  <option value={250}>Hızlı — 250 Çift/Rakip (2,500 el · Sabit Seed)</option>
-                  <option value={500}>Standart — 500 Çift/Rakip (5,000 el · Sabit Seed)</option>
-                  <option value={1000}>Hassas — 1,000 Çift/Rakip (10,000 el · Sabit Seed)</option>
-                  <option value={2000}>Pro — 2,000 Çift/Rakip (20,000 el · Sabit Seed)</option>
-                </select>
-              )}
+              <select
+                value={deals6Max}
+                disabled={benchStatus?.running}
+                onChange={(e) => setDeals6Max(Number(e.target.value))}
+                className="bg-[#181b20] border border-zinc-700 rounded-lg px-3 py-1.5 text-zinc-100"
+              >
+                <option value={100}>Hızlı — 100 Dağıtım/Masa (3,000 duplicate el · ~16sn)</option>
+                <option value={200}>Standart — 200 Dağıtım/Masa (6,000 duplicate el · ~32sn)</option>
+                <option value={400}>Hassas — 400 Dağıtım/Masa (12,000 duplicate el · ~1dk)</option>
+                <option value={800}>Pro — 800 Dağıtım/Masa (24,000 duplicate el · ~2dk)</option>
+              </select>
             </div>
 
             <button
@@ -181,11 +126,7 @@ export const GtoLabModal: React.FC<GtoLabModalProps> = ({
               className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50"
             >
               <TrendingUp className="w-4 h-4" />
-              {benchStatus?.running
-                ? 'Maçlar Oynanıyor...'
-                : mode === '6max_v6'
-                  ? '6-Max v6.1 Benchmark Başlat'
-                  : '1v1 Elo Benchmark Başlat'}
+              {benchStatus?.running ? 'Maçlar Oynanıyor...' : '6-Max v6.1 Benchmark Başlat'}
             </button>
 
             {benchStatus?.message && (
@@ -195,11 +136,7 @@ export const GtoLabModal: React.FC<GtoLabModalProps> = ({
 
           {!latest && (
             <div className="rounded-xl bg-[#101216] border border-zinc-800 p-6 text-center text-zinc-400">
-              Bu mod için henüz benchmark kaydı yok. Yukarıdaki butona basarak ilk{' '}
-              <strong className="text-zinc-200">
-                {mode === '6max_v6' ? '6-Max v6.1' : '1v1 Heads-Up'}
-              </strong>{' '}
-              ölçümünü başlatabilirsin.
+              Henüz 6-Max v6.1 benchmark kaydı yok. Yukarıdaki butona basarak ilk ölçümü başlatabilirsin.
             </div>
           )}
 
@@ -210,7 +147,7 @@ export const GtoLabModal: React.FC<GtoLabModalProps> = ({
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="text-[10px] uppercase tracking-wider text-amber-400 font-semibold">
-                      {latest.engine_label || (mode === '6max_v6' ? 'HoldemGTO v6.1 (6-Max)' : 'HoldemGTO v3 (1v1 HU)')}
+                      {latest.engine_label || 'HoldemGTO v6.1 (6-Max)'}
                     </span>
                     <span className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 text-[10px] font-medium">
                       {formatCompactHands(latest.blueprint_iterations)} eğitim eli · {latest.infosets.toLocaleString('tr-TR')} infoset
@@ -292,13 +229,11 @@ export const GtoLabModal: React.FC<GtoLabModalProps> = ({
           )}
 
           {/* Historical Elo Progression */}
-          {modeHistory.length > 1 && (
+          {history6Max.length > 1 && (
             <div className="bg-[#101216] border border-zinc-800 rounded-xl p-3.5 flex flex-col gap-2">
-              <div className="font-semibold text-zinc-300">
-                Elo Gelişim Geçmişi ({mode === '6max_v6' ? '6-Max v6.1' : '1v1 HU'})
-              </div>
+              <div className="font-semibold text-zinc-300">Elo Gelişim Geçmişi (6-Max v6.1)</div>
               <div className="flex flex-col gap-1.5 max-h-36 overflow-y-auto">
-                {modeHistory.map((run) => (
+                {history6Max.map((run) => (
                   <div
                     key={run.run_id}
                     className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#181b20] border border-zinc-800/70 text-[11px]"

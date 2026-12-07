@@ -745,8 +745,9 @@ def start_benchmark(req: BenchmarkRequest) -> Dict[str, Any]:
 
 @app.get("/api/benchmark/status")
 def get_benchmark_status() -> Dict[str, Any]:
-    latest = benchmark_store.latest()
-    history = benchmark_store.list_runs(limit=25)
+    all_runs = benchmark_store.list_runs(limit=50)
+    history = [r for r in all_runs if r.get("mode") == "6max_v6"][:25]
+    latest = history[0] if history else None
     with bench_status.lock:
         msg = bench_status.last_message
         if not bench_status.running and latest and msg == "Henüz benchmark çalıştırılmadı":
