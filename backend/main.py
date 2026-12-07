@@ -43,12 +43,6 @@ from neural.rebel_net import get_rebel_1326_status
 from neural.value_net import get_neural_cfv_status
 from bot_ai.hybrid_bot import decide_action
 from bot_ai.mccfr import BlueprintLookup, MCCFRTrainer
-from bot_ai.ollama_coach import (
-    build_poker_coach_context,
-    chat_with_ollama,
-    check_ollama_status,
-    stream_chat_with_ollama,
-)
 from bot_ai.opponent_model import OpponentModel
 from bot_ai.profiles import BOT_PROFILES, SIX_MAX_PRESETS
 from bot_ai.texas_solver import get_deep_solver_status, run_deep_blunder_analysis
@@ -745,69 +739,6 @@ def get_benchmark_status() -> Dict[str, Any]:
             "latest": latest,
             "history": history,
         }
-
-
-@app.get("/api/ollama/status")
-def ollama_status() -> Dict[str, Any]:
-    return check_ollama_status()
-
-
-def _prepare_coach_chat(game_id: str, req: CoachChatRequest) -> tuple[GameSession, str, str, List[Dict[str, str]]]:
-    session = _get_session(game_id)
-    table = session.table
-
-    model = req.model
-    if not model:
-        st = check_ollama_status()
-        if not st["online"]:
-            raise HTTPException(status_code=503, detail=st["error"] or "Ollama sunucusu açık değil")
-        if not st["models"]:
-            raise HTTPException(
-                status_code=503,
-                detail="Ollama'da kurulu model yok. Terminalde 'ollama pull qwen2.5:7b' çalıştırın.",
-            )
-        model = st["recommended_model"]
-
-    coach_advice = None
-    if table.phase not in ("idle", "showdown") and table.current_actor == session.hero_seat:
-        coach_advice = get_live_coach_advice(table, session.hero_seat, session.opponent_models, blueprint)
-
-    system_prompt = build_poker_coach_context(
-        table=table,
-        hero_seat=session.hero_seat,
-        coach_advice=coach_advice,
-        hand_analysis=session.last_hand_analysis,
-        opponent_models=session.opponent_models,
-    )
-    history_msgs = [{"role": m.role, "content": m.content} for m in req.history[-8:]]
-    history_msgs.append({"role": "user", "content": req.message})
-    return session, model, system_prompt, history_msgs
-
-
-@app.post("/api/game/{game_id}/chat")
-def chat_with_local_coach(game_id: str, req: CoachChatRequest) -> Dict[str, Any]:
-    session, model, system_prompt, history_msgs = _prepare_coach_chat(game_id, req)
-    try:
-        reply = chat_with_ollama(messages=history_msgs, system_prompt=system_prompt, model=model)
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-    return {
-        "reply": reply,
-        "model": model,
-        "hand_number": session.table.hand_number,
-        "phase": session.table.phase,
-    }
-
-
-@app.post("/api/game/{game_id}/chat/stream")
-def stream_coach_chat(game_id: str, req: CoachChatRequest) -> StreamingResponse:
-    _session, model, system_prompt, history_msgs = _prepare_coach_chat(game_id, req)
-    return StreamingResponse(
-        stream_chat_with_ollama(messages=history_msgs, system_prompt=system_prompt, model=model),
-        media_type="text/plain; charset=utf-8",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
 
 
 # ---------------- Leak Finder & On-Demand Deep Solver (0% Rake) ----------------

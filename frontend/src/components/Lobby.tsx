@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Cpu, History, Play, Shield, ShieldAlert, Users } from 'lucide-react';
+import { Award, Play, Shield, ShieldAlert, Users } from 'lucide-react';
 import type { BlueprintInfo, BotProfileInfo, GameMode, SixMaxPreset } from '../types/poker';
 
 interface LobbyProps {
@@ -18,7 +18,6 @@ interface LobbyProps {
     six_max_preset: string;
     custom_bots?: { name: string; profile: string }[];
   }) => void;
-  onOpenHistory: () => void;
   onOpenGtoLab: () => void;
   onOpenLeaks: () => void;
 }
@@ -36,7 +35,6 @@ export const Lobby: React.FC<LobbyProps> = ({
   latestElo,
   loading,
   onStartGame,
-  onOpenHistory,
   onOpenGtoLab,
   onOpenLeaks,
 }) => {
@@ -100,20 +98,8 @@ export const Lobby: React.FC<LobbyProps> = ({
               onClick={onOpenGtoLab}
               className="px-3.5 py-2 rounded-lg bg-[#14161a] hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 flex items-center gap-2 transition cursor-pointer"
             >
-              <Cpu className="w-3.5 h-3.5 text-zinc-400" />
-              {blueprint?.loaded
-                ? `${blueprint.total_iterations.toLocaleString('tr-TR')} el${
-                    latestElo ? ` · Elo ${latestElo}` : ''
-                  }`
-                : 'GTO Lab'}
-            </button>
-            <button
-              type="button"
-              onClick={onOpenHistory}
-              className="px-3.5 py-2 rounded-lg bg-[#14161a] hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 flex items-center gap-2 transition cursor-pointer"
-            >
-              <History className="w-3.5 h-3.5 text-zinc-400" />
-              El Geçmişi
+              <Award className="w-3.5 h-3.5 text-amber-400" />
+              {latestElo ? `Benchmark · Elo ${latestElo}` : 'Benchmark & Elo'}
             </button>
           </div>
         </div>

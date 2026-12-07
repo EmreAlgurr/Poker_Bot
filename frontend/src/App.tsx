@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from './api/client';
 import { GtoLabModal } from './components/GtoLabModal';
-import { HandHistoryModal } from './components/HandHistoryModal';
 import { LeakFinderModal } from './components/LeakFinderModal';
 import { Lobby } from './components/Lobby';
 import { PokerTable } from './components/PokerTable';
@@ -25,7 +24,6 @@ export function App() {
 
   const [fourColor, setFourColor] = useState(true);
   const [soundOn, setSoundOn] = useState(true);
-  const [historyOpen, setHistoryOpen] = useState(false);
   const [gtoLabOpen, setGtoLabOpen] = useState(false);
   const [leaksOpen, setLeaksOpen] = useState(false);
 
@@ -98,7 +96,6 @@ export function App() {
           latestElo={latestElo}
           loading={loading}
           onStartGame={handleStartGame}
-          onOpenHistory={() => setHistoryOpen(true)}
           onOpenGtoLab={() => setGtoLabOpen(true)}
           onOpenLeaks={() => setLeaksOpen(true)}
         />
@@ -111,17 +108,10 @@ export function App() {
           onToggleFourColor={() => setFourColor((v) => !v)}
           onToggleSound={handleToggleSound}
           onBackToLobby={() => setActiveGame(null)}
-          onOpenHistory={() => setHistoryOpen(true)}
           onOpenGtoLab={() => setGtoLabOpen(true)}
           onOpenLeaks={() => setLeaksOpen(true)}
         />
       )}
-
-      <HandHistoryModal
-        open={historyOpen}
-        fourColor={fourColor}
-        onClose={() => setHistoryOpen(false)}
-      />
 
       <GtoLabModal
         open={gtoLabOpen}

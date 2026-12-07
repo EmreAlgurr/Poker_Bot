@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   Compass,
   Cpu,
-  History,
   Palette,
   Settings,
   ShieldAlert,
@@ -33,7 +32,6 @@ interface PokerTableProps {
   onToggleFourColor: () => void;
   onToggleSound: () => void;
   onBackToLobby: () => void;
-  onOpenHistory: () => void;
   onOpenGtoLab: () => void;
   onOpenLeaks: () => void;
 }
@@ -52,7 +50,6 @@ export const PokerTable: React.FC<PokerTableProps> = ({
   onToggleFourColor,
   onToggleSound,
   onBackToLobby,
-  onOpenHistory,
   onOpenGtoLab,
   onOpenLeaks,
 }) => {
@@ -383,15 +380,6 @@ export const PokerTable: React.FC<PokerTableProps> = ({
           >
             <ShieldAlert className="w-3.5 h-3.5 text-rose-400" />
             Leak Finder
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenHistory}
-            className="px-3 py-1.5 rounded-lg bg-[#1a1d24] hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 flex items-center gap-1.5 cursor-pointer transition"
-          >
-            <History className="w-3.5 h-3.5 text-zinc-400" />
-            Geçmiş
           </button>
 
           <button
