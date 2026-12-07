@@ -449,6 +449,7 @@ export interface LeakEntry {
   severity: 'blunder' | 'mistake';
   gto_probs: { raise: number; call: number; fold: number };
   equity_pct: number;
+  action_timeline?: string[];
   deep_analysis: DeepAnalysisResult | null;
 }
 

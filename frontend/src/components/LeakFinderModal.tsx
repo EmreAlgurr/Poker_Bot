@@ -1,8 +1,17 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Cpu, ShieldAlert, Sparkles, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronUp, Cpu, ShieldAlert, Sparkles, Trash2, X } from 'lucide-react';
 import { api } from '../api/client';
 import type { DeepSolverStatus, LeakEntry, LeaksResponse } from '../types/poker';
 import { PlayingCard } from './PlayingCard';
+
+const SIX_MAX_SEATS: { pos: string; x: string; y: string }[] = [
+  { pos: 'CO', x: '26%', y: '10%' },
+  { pos: 'BTN', x: '74%', y: '10%' },
+  { pos: 'SB', x: '92%', y: '50%' },
+  { pos: 'BB', x: '74%', y: '90%' },
+  { pos: 'UTG', x: '26%', y: '90%' },
+  { pos: 'HJ', x: '8%', y: '50%' },
+];
 
 interface LeakFinderModalProps {
   open: boolean;
@@ -23,6 +32,7 @@ export const LeakFinderModal: React.FC<LeakFinderModalProps> = ({ open, fourColo
   const [severityFilter, setSeverityFilter] = useState<'all' | 'blunder' | 'mistake'>('all');
   const [streetFilter, setStreetFilter] = useState<'all' | 'preflop' | 'flop' | 'turn' | 'river'>('all');
   const [solvingId, setSolvingId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [error, setError] = useState('');
 
   const refresh = useCallback(
@@ -237,12 +247,29 @@ export const LeakFinderModal: React.FC<LeakFinderModalProps> = ({ open, fourColo
               {data.leaks.map((lk) => {
                 const isPostflop = lk.board && lk.board.length >= 3;
                 const isSolving = solvingId === lk.id;
+                const isExpanded = expandedId === lk.id;
+                const effBb = Math.round((lk.eff_stack / Math.max(1, lk.big_blind)) * 10) / 10;
+                const potBb = Math.round((lk.pot / Math.max(1, lk.big_blind)) * 10) / 10;
+                const callBb = Math.round((lk.to_call / Math.max(1, lk.big_blind)) * 10) / 10;
                 return (
                   <div
                     key={lk.id}
-                    className="rounded-xl bg-[#181b20] border border-zinc-800 p-3.5 flex flex-col gap-2.5"
+                    className={`rounded-xl bg-[#181b20] border transition p-3.5 flex flex-col gap-2.5 ${
+                      isExpanded ? 'border-zinc-600' : 'border-zinc-800 hover:border-zinc-700'
+                    }`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setExpandedId(isExpanded ? null : lk.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setExpandedId(isExpanded ? null : lk.id);
+                        }
+                      }}
+                      className="flex flex-wrap items-center justify-between gap-3 cursor-pointer select-none"
+                    >
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="flex items-center gap-1 shrink-0">
                           {lk.hero_cards.map((c, i) => (
@@ -264,7 +291,7 @@ export const LeakFinderModal: React.FC<LeakFinderModalProps> = ({ open, fourColo
                               El #{lk.hand_number} · {lk.hero_pos} · {STREET_LABELS[lk.street] || lk.street}
                             </span>
                             <span className="text-zinc-500 text-[11px] tabular-nums">
-                              Pot {lk.pot} · %{lk.ev_loss_pot_pct} pot kaybı
+                              Pot {lk.pot} ({potBb} BB)
                             </span>
                           </div>
                           <div className="text-[11px] text-zinc-400 mt-1 flex items-center gap-2 flex-wrap">
@@ -286,7 +313,10 @@ export const LeakFinderModal: React.FC<LeakFinderModalProps> = ({ open, fourColo
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div
+                        className="flex items-center gap-1.5 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         {isPostflop && (
                           <button
                             type="button"
@@ -304,6 +334,14 @@ export const LeakFinderModal: React.FC<LeakFinderModalProps> = ({ open, fourColo
                         )}
                         <button
                           type="button"
+                          onClick={() => setExpandedId(isExpanded ? null : lk.id)}
+                          title="Konumu Görselleştir"
+                          className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer"
+                        >
+                          {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => api.deleteLeak(lk.id).then(() => refresh())}
                           title="Sil"
                           className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-300 hover:bg-zinc-800 cursor-pointer"
@@ -312,6 +350,136 @@ export const LeakFinderModal: React.FC<LeakFinderModalProps> = ({ open, fourColo
                         </button>
                       </div>
                     </div>
+
+                    {/* Visual Mini Poker Table Snapshot (Expands on Click) */}
+                    {isExpanded && (
+                      <div className="rounded-xl bg-[#101216] border border-zinc-800 p-4 flex flex-col gap-3">
+                        <div className="relative mx-auto w-full max-w-[440px] h-[186px] flex items-center justify-center">
+                          {/* Oval Table Felt */}
+                          <div className="w-[82%] h-[76%] rounded-full bg-[#151a18] border-2 border-zinc-700/80 shadow-inner flex flex-col items-center justify-center gap-1.5 px-4">
+                            <div className="flex items-center gap-1.5 text-[10px] font-semibold text-zinc-400 tabular-nums">
+                              <span className="px-2 py-0.5 rounded bg-[#0c0e12] border border-zinc-800 text-amber-300">
+                                POT {lk.pot} ({potBb} BB)
+                              </span>
+                              {lk.to_call > 0 && (
+                                <span className="px-2 py-0.5 rounded bg-rose-950/60 border border-rose-800/60 text-rose-300">
+                                  CALL {callBb} BB
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Board Cards */}
+                            {isPostflop ? (
+                              <div className="flex items-center gap-1 mt-0.5">
+                                {lk.board.map((c, idx) => (
+                                  <PlayingCard key={`b-${c}-${idx}`} card={c} fourColor={fourColor} size="xs" />
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-[10px] uppercase tracking-widest text-zinc-500 font-semibold">
+                                Preflop Konumu
+                              </span>
+                            )}
+
+                            <div className="text-[10px] text-zinc-500 flex items-center gap-2">
+                              <span>{lk.hero_is_ip ? 'IP (Pozisyonda)' : 'OOP (Pozisyon Dışı)'}</span>
+                              <span>·</span>
+                              <span>Eff. Stack: {effBb} BB</span>
+                              <span>·</span>
+                              <span>Equity %{lk.equity_pct}</span>
+                            </div>
+                          </div>
+
+                          {/* 6-Max Seats Around Table */}
+                          {SIX_MAX_SEATS.map((seat) => {
+                            const isHero = seat.pos === lk.hero_pos;
+                            const isVillain = lk.villain_pos === seat.pos && !isHero;
+                            return (
+                              <div
+                                key={seat.pos}
+                                style={{ left: seat.x, top: seat.y }}
+                                className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+                              >
+                                <div
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border flex items-center gap-1 shadow ${
+                                    isHero
+                                      ? 'bg-emerald-950 border-emerald-500 text-emerald-300'
+                                      : isVillain
+                                        ? 'bg-rose-950 border-rose-600 text-rose-300'
+                                        : 'bg-[#181b20] border-zinc-800 text-zinc-500'
+                                  }`}
+                                >
+                                  <span>{seat.pos}</span>
+                                  {seat.pos === 'BTN' && (
+                                    <span className="w-3.5 h-3.5 rounded-full bg-zinc-200 text-zinc-950 text-[8px] font-black inline-flex items-center justify-center">
+                                      D
+                                    </span>
+                                  )}
+                                </div>
+                                {isHero && (
+                                  <div className="flex items-center gap-0.5 mt-0.5">
+                                    {lk.hero_cards.map((c, idx) => (
+                                      <span
+                                        key={`hc-${idx}`}
+                                        className="px-1 py-0.2 rounded bg-zinc-900 border border-emerald-700/70 text-[9px] font-mono font-bold text-zinc-100"
+                                      >
+                                        {c}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {/* v6.1 GTO Frequency Breakdown Bar */}
+                        <div className="flex flex-col gap-1">
+                          <div className="flex items-center justify-between text-[10px] text-zinc-400">
+                            <span>v6.1 GTO Frekans Dağılımı</span>
+                            <span className="tabular-nums">
+                              Raise %{lk.gto_probs.raise} · Call %{lk.gto_probs.call} · Fold %{lk.gto_probs.fold}
+                            </span>
+                          </div>
+                          <div className="h-2 rounded-full overflow-hidden bg-zinc-900 flex">
+                            <div
+                              style={{ width: `${lk.gto_probs.raise}%` }}
+                              className="bg-rose-500/80 h-full"
+                              title={`Raise %${lk.gto_probs.raise}`}
+                            />
+                            <div
+                              style={{ width: `${lk.gto_probs.call}%` }}
+                              className="bg-emerald-500/80 h-full"
+                              title={`Call/Check %${lk.gto_probs.call}`}
+                            />
+                            <div
+                              style={{ width: `${lk.gto_probs.fold}%` }}
+                              className="bg-sky-600/80 h-full"
+                              title={`Fold %${lk.gto_probs.fold}`}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Action Sequence up to Blunder */}
+                        {lk.action_timeline && lk.action_timeline.length > 0 && (
+                          <div className="flex flex-col gap-1 border-t border-zinc-800/80 pt-2">
+                            <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">
+                              Bu Karara Kadar Olan Aksiyonlar
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {lk.action_timeline.map((step, idx) => (
+                                <span
+                                  key={idx}
+                                  className="px-2 py-0.5 rounded bg-[#181b20] border border-zinc-800 text-[10px] text-zinc-300"
+                                >
+                                  {step}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* Cached Deep Solver Analysis Result */}
                     {lk.deep_analysis && (

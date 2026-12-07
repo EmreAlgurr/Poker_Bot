@@ -89,6 +89,7 @@ class LeakStore:
         gto_probs: Dict[str, float],
         equity_pct: float,
         use_gto_policy: bool = False,
+        action_timeline: Optional[List[str]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Record a leak if v6.1 GTO policy deviation (or EV loss) crosses Mistake/Blunder threshold."""
         ev_loss_chips = max(0.0, float(best_ev_chips) - float(chosen_ev_chips))
@@ -130,6 +131,7 @@ class LeakStore:
             "severity": severity,  # "blunder" | "mistake"
             "gto_probs": {k: round(float(v), 1) for k, v in gto_probs.items()},
             "equity_pct": round(float(equity_pct), 1),
+            "action_timeline": list(action_timeline or [])[-12:],
             "deep_analysis": None,
         }
         with self._lock:

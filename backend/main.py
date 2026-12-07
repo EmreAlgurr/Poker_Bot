@@ -499,6 +499,11 @@ def submit_action(game_id: str, req: PlayerActionRequest) -> Dict[str, Any]:
                     table.seats[session.hero_seat].chips,
                     max((s.chips for s in opp_seats), default=table.seats[session.hero_seat].chips),
                 )
+                timeline_msgs = [
+                    ev.description
+                    for ev in table.hand_events
+                    if ev.kind in ("action", "deal_street") and ev.description
+                ][-12:]
                 leak_store.record_leak(
                     hand_number=table.hand_number,
                     street=table.phase,
@@ -519,6 +524,7 @@ def submit_action(game_id: str, req: PlayerActionRequest) -> Dict[str, Any]:
                     gto_probs={k: float(v) for k, v in gto_probs.items()},
                     equity_pct=float(coach_snap.get("equity_pct", 0.0)),
                     use_gto_policy=True,
+                    action_timeline=timeline_msgs,
                 )
 
     try:
