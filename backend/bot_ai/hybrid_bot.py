@@ -324,9 +324,11 @@ def decide_action(
         }
         mccfr_3way = _normalize_probs(mccfr_3way)
 
-        # Blend GTO preflop ranges + MCCFR blueprint
-        w_mccfr = profile.mccfr_weight * (0.85 if len(active_opponents) == 1 else 0.45)
-        if facing_raises_pre >= 1 and gto_probs["fold"] >= 0.78:
+        # Blend GTO preflop ranges + MCCFR blueprint (protect decisive GTO folds/raises from noise!)
+        w_mccfr = profile.mccfr_weight * (0.70 if len(active_opponents) == 1 else 0.40)
+        if gto_probs["fold"] >= 0.72 or gto_probs["raise"] >= 0.80:
+            w_mccfr = min(w_mccfr, 0.10)
+        elif facing_raises_pre >= 1 and gto_probs["fold"] >= 0.60:
             w_mccfr = min(w_mccfr, 0.12)
         blended = {
             act: (1.0 - w_mccfr) * gto_probs[act] + w_mccfr * mccfr_3way[act]
@@ -509,7 +511,7 @@ def decide_action(
         opp_fold_to_bet=opp_fold_to_bet,
     )
 
-    # Real-Time C++20 DCFR Postflop Subgame Solver (Turn & River, exact 1326-combo blockers!)
+    # Real-Time C++20 DCFR Subgame Solver on Turn & River (exact 1326-combo blockers!)
     subgame_info: Optional[Dict[str, Any]] = None
     if (
         profile.key == "gto_pro"
@@ -521,8 +523,8 @@ def decide_action(
         and opp_range_1326 is not None
     ):
         is_river = len(table.board) == 5
-        sg_iters = (70 if is_river else 35) if fast_mode else (160 if is_river else 85)
-        sg_target = (0.45 if is_river else 0.80) if fast_mode else (0.25 if is_river else 0.45)
+        sg_iters = (80 if is_river else 40) if fast_mode else (180 if is_river else 90)
+        sg_target = (0.35 if is_river else 0.70) if fast_mode else (0.20 if is_river else 0.40)
         min_r_add = max(table.big_blind, legal.min_raise_to - seat.street_bet) if (legal.can_bet or legal.can_raise) else table.big_blind
         subgame_info = cpp_solve_postflop_subgame(
             board=table.board,
@@ -541,33 +543,37 @@ def decide_action(
 
     if subgame_info is not None:
         sg_p = dict(subgame_info["probs"])
-        # Adapt solver bluff frequency to opponent fold tendency (don't bluff Calling Stations / Random bots!)
-        if eff_equity < 0.30 and exploit["bluff_mult"] < 0.90:
-            cut = sg_p["raise"] * (1.0 - max(0.20, exploit["bluff_mult"]))
+        # Smart Exploitative Overlay on Top of Exact Turn/River Nash:
+        if eff_equity < 0.30 and not has_strong_draw and (opp_fold_to_bet < 0.36 or exploit["bluff_mult"] < 0.85):
+            cut = sg_p["raise"] * 0.85
             sg_p["raise"] -= cut
             if legal.can_check:
                 sg_p["call"] += cut
             else:
                 sg_p["fold"] += cut
-        # Blend 65% exact C++ DCFR Subgame Nash + 35% Exploitative EV Mini-Solver
+        if eff_equity >= 0.60 and (legal.can_bet or legal.can_raise) and opp_vpip >= 0.55:
+            boost = sg_p["call"] * 0.50
+            sg_p["call"] -= boost
+            sg_p["raise"] += boost
+
+        # Weight more toward EV Mini-Solver vs ultra-loose fish/random bots, more toward DCFR Nash vs strong regs
+        w_sg = 0.40 if opp_vpip >= 0.68 else 0.65
         blended = {
-            act: 0.65 * sg_p[act] + 0.35 * ev_probs[act]
+            act: w_sg * sg_p[act] + (1.0 - w_sg) * ev_probs[act]
             for act in ("fold", "call", "raise")
         }
-        # Never punt a huge re-raise/all-in bluff facing a bet with < 18% equity & no draw
         if legal.call_amount > 0 and eff_equity < 0.18 and not has_strong_draw:
             blended["raise"] = 0.0
-        # Keep EV Blunder Guardrail active so extreme negative-EV punts are always blocked
         if ev_summary:
             best_ev_key = max(ev_summary.items(), key=lambda kv: kv[1])[0]
             best_ev_val = ev_summary[best_ev_key]
-            blunder_cut = best_ev_val - 0.30 * max(float(table.pot), float(table.big_blind))
+            blunder_cut = best_ev_val - 0.25 * max(float(table.pot), float(table.big_blind))
             for k, ev_val in ev_summary.items():
                 if k != best_ev_key and ev_val < blunder_cut:
                     blended[k] = 0.0
         best_ev_raise_to = subgame_info["best_raise_to"]
     else:
-        # Blend EV Mini-Solver probabilities with MCCFR+ Blueprint (weighted by profile)
+        # Flop: 12M C++20 Blueprint + Analytical EV Mini-Solver
         w_mccfr = profile.mccfr_weight * (1.0 if num_opp == 1 else 0.45)
         blended = {
             act: (1.0 - w_mccfr) * ev_probs[act] + w_mccfr * mccfr_3way[act]

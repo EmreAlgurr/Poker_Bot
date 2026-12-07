@@ -646,9 +646,9 @@ def get_live_coach_advice(
     opp_range_1326 = None
     hero_range_1326 = None
     if cpp_ok and num_opp == 1 and active_opponents:
-        opp_range_1326 = build_1326_range(table, active_opponents[0].seat_idx, primary_opp, max_active_combos=360)
-        if len(table.board) in (4, 5):
-            hero_range_1326 = build_1326_range(table, hero_seat, None, max_active_combos=360)
+        opp_range_1326 = build_1326_range(table, active_opponents[0].seat_idx, primary_opp, max_active_combos=320)
+        if len(table.board) in (3, 4, 5):
+            hero_range_1326 = build_1326_range(table, hero_seat, None, max_active_combos=320)
 
     if cpp_ok:
         equity = cpp_estimate_equity(
@@ -684,8 +684,8 @@ def get_live_coach_advice(
     )
 
     subgame_info = None
-    if cpp_ok and num_opp == 1 and len(table.board) in (4, 5) and hero_range_1326 and opp_range_1326:
-        is_river = len(table.board) == 5
+    if cpp_ok and num_opp == 1 and len(table.board) in (3, 4, 5) and hero_range_1326 and opp_range_1326:
+        blen = len(table.board)
         min_r_add = max(table.big_blind, legal.min_raise_to - seat.street_bet) if (legal.can_bet or legal.can_raise) else table.big_blind
         subgame_info = cpp_solve_postflop_subgame(
             board=table.board,
@@ -698,8 +698,8 @@ def get_live_coach_advice(
             min_raise_add=int(min_r_add),
             hero_range_1326=hero_range_1326,
             opp_range_1326=opp_range_1326,
-            max_iters=150 if is_river else 80,
-            target_exploitability_pct=0.25 if is_river else 0.45,
+            max_iters=150 if blen == 5 else (80 if blen == 4 else 70),
+            target_exploitability_pct=0.25 if blen == 5 else 0.45,
         )
 
     if legal.can_check:

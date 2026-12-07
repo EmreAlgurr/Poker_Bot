@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { api } from './api/client';
 import { GtoLabModal } from './components/GtoLabModal';
 import { HandHistoryModal } from './components/HandHistoryModal';
+import { LeakFinderModal } from './components/LeakFinderModal';
 import { Lobby } from './components/Lobby';
 import { PokerTable } from './components/PokerTable';
-import { StudyModal } from './components/StudyModal';
 import type {
   BlueprintInfo,
   BotProfileInfo,
@@ -27,7 +27,7 @@ export function App() {
   const [soundOn, setSoundOn] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [gtoLabOpen, setGtoLabOpen] = useState(false);
-  const [studyOpen, setStudyOpen] = useState(false);
+  const [leaksOpen, setLeaksOpen] = useState(false);
 
   const loadMeta = useCallback(() => {
     api
@@ -100,7 +100,7 @@ export function App() {
           onStartGame={handleStartGame}
           onOpenHistory={() => setHistoryOpen(true)}
           onOpenGtoLab={() => setGtoLabOpen(true)}
-          onOpenStudy={() => setStudyOpen(true)}
+          onOpenLeaks={() => setLeaksOpen(true)}
         />
       ) : (
         <PokerTable
@@ -113,7 +113,7 @@ export function App() {
           onBackToLobby={() => setActiveGame(null)}
           onOpenHistory={() => setHistoryOpen(true)}
           onOpenGtoLab={() => setGtoLabOpen(true)}
-          onOpenStudy={() => setStudyOpen(true)}
+          onOpenLeaks={() => setLeaksOpen(true)}
         />
       )}
 
@@ -129,10 +129,10 @@ export function App() {
         onBlueprintUpdated={loadMeta}
       />
 
-      <StudyModal
-        open={studyOpen}
+      <LeakFinderModal
+        open={leaksOpen}
         fourColor={fourColor}
-        onClose={() => setStudyOpen(false)}
+        onClose={() => setLeaksOpen(false)}
       />
     </>
   );

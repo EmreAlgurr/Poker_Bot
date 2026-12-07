@@ -230,7 +230,7 @@ def cpp_solve_postflop_subgame(
     """Run exact blocker-aware C++20 DCFR Subgame Solver for Turn (4) or River (5)."""
     if not _ENGINE.available or _ENGINE.lib is None:
         return None
-    if len(board) not in (4, 5):
+    if len(board) not in (3, 4, 5):
         return None
 
     b_arr = (ctypes.c_int * len(board))(*[int(c) for c in board])

@@ -47,8 +47,9 @@ struct Combo {
 };
 
 struct RunoutOrder {
-    uint8_t river_card;
-    std::vector<int> sorted_local_ids; // local combo indices not containing river_card, sorted by eval asc
+    uint8_t card_a;
+    uint8_t card_b; // 255 on Turn (single river card), 0..51 on Flop (turn+river pair)
+    std::vector<int> sorted_local_ids; // local combo indices not colliding with runout, sorted by eval asc
     std::vector<uint32_t> sorted_evals;
 };
 
@@ -90,7 +91,7 @@ public:
     ) {
         auto t0 = std::chrono::steady_clock::now();
         SubgameResult res{};
-        if (board_len != 4 && board_len != 5) return res;
+        if (board_len != 3 && board_len != 4 && board_len != 5) return res;
         if (pot <= 0.0) pot = 1.0;
 
         bool on_board[52] = {false};
@@ -183,14 +184,16 @@ public:
         }
         if (z_total <= 1e-12 || hero_opp_mass <= 1e-12) return res;
 
-        // Precompute Turn river runouts (48 non-board cards) if board_len == 4
+        // Precompute Turn (all 48 river cards) OR Flop (24 stratified deterministic turn+river runouts)
         std::vector<RunoutOrder> turn_runouts;
+        runout_denom_ = 44.0;
         if (board_len == 4) {
             turn_runouts.reserve(48);
             for (int rc = 0; rc < 52; ++rc) {
                 if (on_board[rc]) continue;
                 RunoutOrder ro;
-                ro.river_card = static_cast<uint8_t>(rc);
+                ro.card_a = static_cast<uint8_t>(rc);
+                ro.card_b = 255;
                 ro.sorted_local_ids.reserve(N);
                 std::vector<std::pair<uint32_t, int>> tmp;
                 tmp.reserve(N);
@@ -209,6 +212,52 @@ public:
                 }
                 turn_runouts.push_back(std::move(ro));
             }
+            runout_denom_ = 44.0;
+        } else if (board_len == 3) {
+            // Deterministic 24 stratified (turn, river) runouts covering ranks & suits evenly
+            int rem[49];
+            int rem_n = 0;
+            for (int c = 0; c < 52; ++c) {
+                if (!on_board[c]) rem[rem_n++] = c;
+            }
+            uint64_t hseed = static_cast<uint64_t>(board[0] * 2704 + board[1] * 52 + board[2] + 1337);
+            auto next_u = [&]() -> uint64_t {
+                hseed ^= hseed >> 12;
+                hseed ^= hseed << 25;
+                hseed ^= hseed >> 27;
+                return hseed * 0x2545F4914F6CDD1DULL;
+            };
+            constexpr int NUM_FLOP_RUNOUTS = 24;
+            turn_runouts.reserve(NUM_FLOP_RUNOUTS);
+            for (int r_idx = 0; r_idx < NUM_FLOP_RUNOUTS; ++r_idx) {
+                int i1 = static_cast<int>(next_u() % static_cast<uint64_t>(rem_n));
+                int i2 = static_cast<int>(next_u() % static_cast<uint64_t>(rem_n - 1));
+                if (i2 >= i1) ++i2;
+                int tc = rem[i1];
+                int rc = rem[i2];
+                RunoutOrder ro;
+                ro.card_a = static_cast<uint8_t>(tc);
+                ro.card_b = static_cast<uint8_t>(rc);
+                ro.sorted_local_ids.reserve(N);
+                std::vector<std::pair<uint32_t, int>> tmp;
+                tmp.reserve(N);
+                for (int i = 0; i < N; ++i) {
+                    if (combos[i].c1 == tc || combos[i].c2 == tc || combos[i].c1 == rc || combos[i].c2 == rc) continue;
+                    int cards[7] = {combos[i].c1, combos[i].c2, board[0], board[1], board[2], tc, rc};
+                    tmp.emplace_back(evaluate_cards(cards, 7), i);
+                }
+                std::sort(tmp.begin(), tmp.end(), [](const auto& a, const auto& b) {
+                    return a.first < b.first;
+                });
+                ro.sorted_evals.reserve(tmp.size());
+                for (const auto& kv : tmp) {
+                    ro.sorted_evals.push_back(kv.first);
+                    ro.sorted_local_ids.push_back(kv.second);
+                }
+                turn_runouts.push_back(std::move(ro));
+            }
+            // For any valid deal (i, j) (4 distinct cards), prob a random 2-card runout avoids all 4 cards is (45*44)/(49*48)
+            runout_denom_ = static_cast<double>(NUM_FLOP_RUNOUTS) * (45.0 * 44.0) / (49.0 * 48.0);
         }
 
         // Build game tree starting at root (actor = 0 = hero)
@@ -256,9 +305,10 @@ public:
         double last_expl = 999.0;
         std::vector<double> ev_buf(N, 0.0);
 
-        // Adapt max_iters slightly for Turn (48 runouts) to keep latency snappy (< 180ms)
+        // Adapt max_iters slightly for Flop/Turn multi-runout to keep latency snappy
         int eff_max_iters = max_iters;
         if (board_len == 4 && eff_max_iters > 120) eff_max_iters = 120;
+        if (board_len == 3 && eff_max_iters > 90) eff_max_iters = 90;
 
         for (int it = 1; it <= eff_max_iters; ++it) {
             iters_done = it;
@@ -356,6 +406,7 @@ public:
 
 private:
     double pot0_ = 1.0;
+    double runout_denom_ = 44.0;
     int board_len_ = 5;
     int N_ = 0;
     const std::vector<Combo>* combos_ = nullptr;
@@ -624,9 +675,9 @@ private:
             return;
         }
 
-        // Turn (4-card board): exact average over all 48 non-board river cards (44 valid per pair)
+        // Flop (3-card) or Turn (4-card): blocker-aware average over precomputed runouts
         std::fill(out_ev.begin(), out_ev.end(), 0.0);
-        constexpr double INV_44 = 1.0 / 44.0;
+        const double inv_denom = 1.0 / std::max(1.0, runout_denom_);
         for (const auto& ro : *turn_runouts_) {
             const auto& ids = ro.sorted_local_ids;
             const auto& evals = ro.sorted_evals;
@@ -666,7 +717,7 @@ private:
                     double wins = win_total - win_card[c1] - win_card[c2];
                     double ties = grp_total - grp_card[c1] - grp_card[c2] + opp_reach[idx];
                     double losses = valid_all - wins - ties;
-                    out_ev[idx] += (pay_win * wins + pay_tie * ties + pay_loss * losses) * INV_44;
+                    out_ev[idx] += (pay_win * wins + pay_tie * ties + pay_loss * losses) * inv_denom;
                 }
                 for (int k = p; k < q; ++k) {
                     int idx = ids[k];

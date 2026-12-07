@@ -5,19 +5,16 @@ import type {
   ChatMessage,
   CoachAdvice,
   CoachChatResponse,
-  CurriculumModule,
+  DeepAnalysisResult,
+  DeepSolverStatus,
   GameResponse,
   HistoryDetail,
   HistorySummary,
+  LeakEntry,
+  LeaksResponse,
   MccfrStatus,
   OllamaStatus,
   SixMaxPreset,
-  StudyChartData,
-  StudyDrillQuestion,
-  StudyHandState,
-  StudyMistakesResponse,
-  StudySpotSummary,
-  StudyStreetGrade,
 } from '../types/poker';
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -153,82 +150,23 @@ export const api = {
     if (tail) onChunk(tail);
   },
 
-  getStudySpots: () => request<{ spots: StudySpotSummary[] }>('/api/study/spots'),
+  getLeaks: (severity = 'all', street = 'all') =>
+    request<LeaksResponse>(`/api/leaks?severity=${severity}&street=${street}`),
 
-  getStudyCurriculum: () => request<{ modules: CurriculumModule[] }>('/api/study/curriculum'),
-
-  getStudyChart: (spotId: string) => request<StudyChartData>(`/api/study/chart/${spotId}`),
-
-  resolveStudyChart: (
-    hero_pos: string,
-    villain_pos: string | null,
-    action_type: string,
-    players_mode: '2way' | '3way' = '2way'
-  ) => {
-    const qs = new URLSearchParams({
-      hero_pos,
-      action_type,
-      players_mode,
-      ...(villain_pos ? { villain_pos } : {}),
-    });
-    return request<StudyChartData>(`/api/study/resolve-chart?${qs.toString()}`);
-  },
-
-  getPreflopDrill: (spotId: string) => request<StudyDrillQuestion>(`/api/study/drill/preflop/${spotId}`),
-
-  getModuleDrill: (moduleId: string) => request<StudyDrillQuestion>(`/api/study/drill/module/${moduleId}`),
-
-  getVisualDrill: (cfg: {
-    hero_pos: string;
-    villain_pos: string | null;
-    starting_spot: string;
-    action_type: string;
-  }) =>
-    request<StudyDrillQuestion>('/api/study/drill/visual', {
+  deepSolveLeak: (leakId: string) =>
+    request<{ leak: LeakEntry; deep_analysis: DeepAnalysisResult }>(`/api/leaks/${leakId}/deep-solve`, {
       method: 'POST',
-      body: JSON.stringify(cfg),
     }),
 
-  getRiverDrill: () => request<StudyDrillQuestion>('/api/study/drill/river'),
-
-  recordStudyAttempt: (payload: Record<string, unknown>) =>
-    request<{ attempt_id: string; created_mistake_id: string | null; resolved_mistake_id: string | null }>(
-      '/api/study/record',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }
-    ),
-
-  getStudyMistakes: (filterMode: 'all' | 'unresolved' | 'game' | 'drill' = 'all') =>
-    request<StudyMistakesResponse>(`/api/study/mistakes?filter_mode=${filterMode}`),
-
-  deleteStudyMistake: (mistakeId: string) =>
-    request<{ deleted: boolean; id: string }>(`/api/study/mistakes/${mistakeId}`, {
+  deleteLeak: (leakId: string) =>
+    request<{ deleted: boolean; id: string }>(`/api/leaks/${leakId}`, {
       method: 'DELETE',
     }),
 
-  clearResolvedMistakes: () =>
-    request<{ removed: number }>('/api/study/mistakes/clear-resolved', {
+  clearLeaks: () =>
+    request<{ removed: number }>('/api/leaks/clear', {
       method: 'POST',
     }),
 
-  startStudyHand: (cfg: {
-    hero_pos?: string;
-    villain_pos?: string | null;
-    starting_spot?: string;
-    action_type?: string;
-    players_mode?: '2way' | '3way';
-    module_id?: string | null;
-  }) =>
-    request<StudyHandState>('/api/study/hand/start', {
-      method: 'POST',
-      body: JSON.stringify(cfg),
-    }),
-
-  submitStudyHandAction: (studyId: string, action: string, amount = 0) =>
-    request<{ grade: StudyStreetGrade; state: StudyHandState }>(`/api/study/hand/${studyId}/action`, {
-      method: 'POST',
-      body: JSON.stringify({ action, amount }),
-    }),
+  getDeepSolverStatus: () => request<DeepSolverStatus>('/api/solver/status'),
 };

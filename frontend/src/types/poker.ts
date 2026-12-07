@@ -405,149 +405,69 @@ export interface CoachChatResponse {
   phase: string;
 }
 
-export interface StudySpotSummary {
-  id: string;
-  category: string;
-  category_label: string;
-  title: string;
-  hero_pos: string;
-  villain_pos: string | null;
-  action_context: string;
-  tip_tr: string;
-  can_call: boolean;
-  summary: {
-    raise_pct: number;
-    call_pct: number;
-    fold_pct: number;
-  };
+export interface DeepSolverStatus {
+  texassolver_installed: boolean;
+  texassolver_path: string | null;
+  cpp_dcfr_available: boolean;
+  rake_pct: number;
+  install_hint: string;
 }
 
-export interface StudyChartData extends StudySpotSummary {
-  rank_order: string[];
-  chart: Record<string, { raise: number; call: number; fold: number }>;
-}
-
-export interface CurriculumModule {
-  num: number;
-  id: string;
-  section: string;
-  title: string;
-  subtitle: string;
-  kind: 'preflop' | 'postflop';
-  spot_ids: string[];
-  default_hero: string;
-  default_villain: string | null;
-}
-
-export interface StudyDrillQuestion {
-  mode: 'preflop' | 'flop' | 'turn' | 'river';
-  spot_id: string;
-  module_id?: string;
-  module_title?: string;
-  pot_type?: string;
-  title: string;
-  hero_pos: string;
-  villain_pos: string | null;
-  action_context: string;
-  tip_tr?: string;
-  can_call: boolean;
-  facing_bet?: boolean;
-  hand_key?: string;
-  hand_detail?: string;
-  hero_cards: string[];
-  board?: string[];
-  pot?: number;
-  to_call?: number;
-  eff_stack?: number;
+export interface DeepAnalysisResult {
+  engine: string;
   probs: { raise: number; call: number; fold: number };
   best_action: 'raise' | 'call' | 'fold';
   evs?: { fold: number; call: number; raise: number };
-  best_raise_to?: number;
-  exploitability_pct?: number;
+  actions: { label: string; prob_pct: number; ev?: number }[];
+  exploitability_pct: number;
   active_combos?: number;
-  elapsed_ms?: number;
-  review_mistake_id?: string;
+  elapsed_ms: number;
 }
 
-export interface SavedMistake {
+export interface LeakEntry {
   id: string;
-  source: 'game' | 'drill';
   timestamp: string;
-  spot_id: string;
-  module_id: string | null;
-  title: string;
-  mode: 'preflop' | 'flop' | 'turn' | 'river';
+  hand_number: number;
+  street: 'preflop' | 'flop' | 'turn' | 'river';
   hero_pos: string;
   villain_pos: string | null;
-  action_context: string;
-  can_call: boolean;
-  facing_bet?: boolean;
+  hero_is_ip: boolean;
   hero_cards: string[];
   board: string[];
-  hand_key: string | null;
-  hand_detail: string | null;
-  pot: number | null;
-  to_call: number | null;
-  user_action: 'raise' | 'call' | 'fold';
-  best_action: 'raise' | 'call' | 'fold';
-  probs: { raise: number; call: number; fold: number };
-  evs?: { fold: number; call: number; raise: number } | null;
-  resolved: boolean;
-  review_count: number;
-}
-
-export interface StudyMistakesResponse {
-  stats: {
-    total_attempts: number;
-    correct_attempts: number;
-    accuracy_pct: number;
-    unresolved_count: number;
-    resolved_count: number;
-    game_mistakes_count: number;
-    drill_mistakes_count: number;
-  };
-  top_leaks: {
-    key: string;
-    label: string;
-    spot_id: string | null;
-    module_id: string | null;
-    source: 'game' | 'drill';
-    mistakes: number;
-  }[];
-  mistakes: SavedMistake[];
-}
-
-export interface StudyStreetGrade {
-  street: string;
-  user_action: 'raise' | 'call' | 'fold';
-  best_action: 'raise' | 'call' | 'fold';
-  chosen_prob: number;
-  best_prob: number;
-  probs: { raise: number; call: number; fold: number };
-  is_correct: boolean;
   hand_label: string;
-  exploitability_badge?: string | null;
   pot: number;
   to_call: number;
+  eff_stack: number;
+  big_blind: number;
+  user_action: 'raise' | 'call' | 'fold';
+  best_action: 'raise' | 'call' | 'fold';
+  chosen_ev_chips: number;
+  best_ev_chips: number;
+  ev_loss_chips: number;
+  ev_loss_bb: number;
+  ev_loss_pot_pct: number;
+  severity: 'blunder' | 'mistake';
+  gto_probs: { raise: number; call: number; fold: number };
+  equity_pct: number;
+  deep_analysis: DeepAnalysisResult | null;
 }
 
-export interface StudyHandState {
-  study_id: string;
-  title: string;
-  spot_id: string;
-  module_id: string | null;
-  players_mode: '2way' | '3way';
-  hero_pos: string;
-  villain_positions: string[];
-  phase: string;
-  pot: number;
-  big_blind: number;
-  board: string[];
-  hero_cards: string[];
-  seats: SeatState[];
-  legal_actions: LegalActions | null;
-  winners: WinnerInfo[];
-  is_finished: boolean;
-  street_grades: StudyStreetGrade[];
-  suggested_bet: number;
+export interface LeaksResponse {
+  stats: {
+    total_leaks: number;
+    blunder_count: number;
+    mistake_count: number;
+    total_ev_lost_bb: number;
+    blunder_ev_lost_bb: number;
+    thresholds: {
+      blunder_bb: number;
+      blunder_pot_pct: number;
+      mistake_bb: number;
+      mistake_pot_pct: number;
+      rake_pct: number;
+    };
+  };
+  by_street: { street: string; count: number; blunders: number; ev_loss_bb: number }[];
+  by_position: { position: string; count: number; blunders: number; ev_loss_bb: number }[];
+  leaks: LeakEntry[];
 }

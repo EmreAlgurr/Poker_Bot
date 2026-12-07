@@ -24,7 +24,11 @@ for _c1 in range(51):
 
 
 def _preflop_weight(pct: float, role_actions: List[str], vpip_est: float, is_heads_up: bool) -> float:
-    """Estimate preflop continuation weight for a combo based on preflop actions."""
+    """Estimate preflop continuation weight for a combo based on preflop actions + opponent VPIP."""
+    # If opponent is a maniac/random/calling station (high VPIP > 0.65), keep wide garbage in their range!
+    if vpip_est >= 0.68:
+        return 1.0 if pct >= 0.12 else 0.55
+
     raises = sum(1 for a in role_actions if a in ("bet", "raise", "all_in"))
     called = any(a == "call" for a in role_actions)
 
@@ -39,7 +43,7 @@ def _preflop_weight(pct: float, role_actions: List[str], vpip_est: float, is_hea
         return 0.0
     if raises == 1:
         # Standard open / iso-raise range
-        cutoff = 0.24 if is_heads_up else max(0.35, 1.0 - max(0.18, min(0.55, vpip_est * 1.1)))
+        cutoff = max(0.15, 0.24 - max(0.0, vpip_est - 0.55)) if is_heads_up else max(0.35, 1.0 - max(0.18, min(0.55, vpip_est * 1.1)))
         if pct >= cutoff + 0.12:
             return 1.0
         if pct >= cutoff:
@@ -49,7 +53,7 @@ def _preflop_weight(pct: float, role_actions: List[str], vpip_est: float, is_hea
         # Preflop call range: capped at very top (AA/KK usually 3-bet), wide in middle
         if pct >= 0.94:
             return 0.25
-        low_cut = 0.18 if is_heads_up else max(0.30, 1.0 - max(0.24, min(0.68, vpip_est * 1.25)))
+        low_cut = max(0.10, 0.18 - max(0.0, vpip_est - 0.55)) if is_heads_up else max(0.30, 1.0 - max(0.24, min(0.68, vpip_est * 1.25)))
         if pct >= low_cut:
             return 1.0
         if pct >= low_cut - 0.08:

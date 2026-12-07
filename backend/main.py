@@ -29,16 +29,6 @@ from bot_ai.benchmark import (
 )
 from bot_ai.coach import analyze_completed_hand, get_live_coach_advice
 from bot_ai.cpp_bridge import cpp_mccfr_train, cpp_status, is_cpp_available
-from bot_ai.gto_charts import (
-    CURRICULUM_BY_ID,
-    generate_postflop_drill,
-    generate_preflop_drill,
-    generate_river_drill,
-    get_study_chart,
-    list_curriculum,
-    list_study_spots,
-    resolve_visual_preflop_spot,
-)
 from bot_ai.hybrid_bot import decide_action
 from bot_ai.mccfr import BlueprintLookup, MCCFRTrainer
 from bot_ai.ollama_coach import (
@@ -49,23 +39,18 @@ from bot_ai.ollama_coach import (
 )
 from bot_ai.opponent_model import OpponentModel
 from bot_ai.profiles import BOT_PROFILES, SIX_MAX_PRESETS
-from bot_ai.study_session import (
-    StudyHandSession,
-    apply_study_hand_action,
-    create_study_hand_session,
-    serialize_study_hand_state,
-)
+from bot_ai.texas_solver import get_deep_solver_status, run_deep_blunder_analysis
 from poker_engine.cards import cards_to_strs
 from poker_engine.game import PokerTable
 from storage.hand_history import HandHistoryStore
-from storage.study_store import StudyMistakeStore
+from storage.leak_store import LeakStore
 
 DATA_DIR = os.path.join(_BACKEND_DIR, "data")
 BLUEPRINT_PATH = os.path.join(DATA_DIR, "mccfr_blueprint.json")
 CHECKPOINT_PATH = os.path.join(DATA_DIR, "mccfr_checkpoint.pkl")
 CPP_CHECKPOINT_PATH = os.path.join(DATA_DIR, "cpp_mccfr_v3.bin")
 HISTORY_PATH = os.path.join(DATA_DIR, "hand_history.json")
-STUDY_STORE_PATH = os.path.join(DATA_DIR, "study_mistakes.json")
+LEAK_STORE_PATH = os.path.join(DATA_DIR, "leak_history.json")
 
 
 class _TrainStatus:
@@ -226,10 +211,9 @@ class GameSession:
 # Global runtime containers
 blueprint = BlueprintLookup(BLUEPRINT_PATH if os.path.exists(BLUEPRINT_PATH) else None)
 history_store = HandHistoryStore(HISTORY_PATH, max_hands=200)
-study_store = StudyMistakeStore(STUDY_STORE_PATH)
+leak_store = LeakStore(LEAK_STORE_PATH, max_leaks=400)
 benchmark_store = BenchmarkStore(DEFAULT_BENCHMARK_PATH, max_runs=50)
 games: Dict[str, GameSession] = {}
-study_sessions: Dict[str, StudyHandSession] = {}
 train_status = _TrainStatus()
 bench_status = _BenchmarkStatus()
 
@@ -464,40 +448,60 @@ def submit_action(game_id: str, req: PlayerActionRequest) -> Dict[str, Any]:
                 "draws": coach_snap["draws"],
             }
         )
-        # Auto-capture clear GTO mistakes from live play into persistent study_store
+        # Auto-capture EV Blunders & Mistakes (0% rake) into persistent Leak Finder
+        ev_bd = coach_snap.get("math_ev_breakdown") or {}
         gto_probs = coach_snap.get("gto_probs") or {}
-        best_act = coach_snap.get("recommended_action")
         act_key = "fold" if req.action == "fold" else ("call" if req.action in ("check", "call") else "raise")
-        if best_act and best_act in gto_probs and act_key in gto_probs:
-            chosen_p = float(gto_probs.get(act_key, 0.0))
-            best_p = float(gto_probs.get(best_act, 0.0))
-            if act_key != best_act and chosen_p < 25.0 and best_p >= 55.0:
+        ev_map: Dict[str, float] = {}
+        if ev_bd.get("fold_ev") is not None:
+            ev_map["fold"] = float(ev_bd["fold_ev"])
+        if ev_bd.get("check_call_ev") is not None:
+            ev_map["call"] = float(ev_bd["check_call_ev"])
+        sizing_opts = ev_bd.get("sizing_options") or []
+        if sizing_opts:
+            ev_map["raise"] = max(float(s["ev_chips"]) for s in sizing_opts)
+
+        if act_key in ev_map and len(ev_map) >= 2:
+            best_ev_key, best_ev_val = max(ev_map.items(), key=lambda kv: kv[1])
+            chosen_ev_val = ev_map[act_key]
+            if act_key != best_ev_key and best_ev_val > chosen_ev_val:
                 hero_pos = table.hand_positions.get(session.hero_seat, "BTN")
                 opp_seats = [
                     s for s in table.seats
                     if s.seat_idx != session.hero_seat and s.in_hand and not s.folded
                 ]
                 villain_pos = table.hand_positions.get(opp_seats[0].seat_idx) if opp_seats else None
-                to_call_val = int(coach_snap.get("call_chips", 0))
-                ctx_txt = (
-                    f"Canlı Masa El #{table.hand_number} · {hero_pos} · Pot {table.pot} çip"
-                    + (f" · Görmek için {to_call_val} çip" if to_call_val > 0 else " · Check/Bet sırası")
+                active_ids = [s.seat_idx for s in table.seats if s.in_hand and not s.folded]
+                n_seats = len(table.seats)
+                post_order = [
+                    (table.dealer_idx + off) % n_seats
+                    for off in range(1, n_seats + 1)
+                    if ((table.dealer_idx + off) % n_seats) in active_ids
+                ]
+                hero_is_ip = len(post_order) >= 2 and post_order[-1] == session.hero_seat
+                eff_st = min(
+                    table.seats[session.hero_seat].chips,
+                    max((s.chips for s in opp_seats), default=table.seats[session.hero_seat].chips),
                 )
-                study_store.record_game_mistake(
+                leak_store.record_leak(
                     hand_number=table.hand_number,
                     street=table.phase,
                     hero_pos=hero_pos,
                     villain_pos=villain_pos,
+                    hero_is_ip=hero_is_ip,
                     hero_cards=cards_to_strs(table.seats[session.hero_seat].hole_cards),
                     board=cards_to_strs(table.board),
                     hand_label=str(coach_snap.get("hand_label", "")),
                     pot=int(table.pot),
-                    to_call=to_call_val,
-                    can_call=True,
+                    to_call=int(coach_snap.get("call_chips", 0)),
+                    eff_stack=int(eff_st),
+                    big_blind=int(table.big_blind),
                     user_action=act_key,
-                    best_action=str(best_act),
-                    probs={k: float(v) for k, v in gto_probs.items()},
-                    action_context=ctx_txt,
+                    best_action=best_ev_key,
+                    chosen_ev_chips=chosen_ev_val,
+                    best_ev_chips=best_ev_val,
+                    gto_probs={k: float(v) for k, v in gto_probs.items()},
+                    equity_pct=float(coach_snap.get("equity_pct", 0.0)),
                 )
 
     try:
@@ -783,218 +787,38 @@ def stream_coach_chat(game_id: str, req: CoachChatRequest) -> StreamingResponse:
     )
 
 
-# ---------------- Study & Drill Endpoints ----------------
-@app.get("/api/study/spots")
-def study_list_spots() -> Dict[str, Any]:
-    return {"spots": list_study_spots()}
+# ---------------- Leak Finder & On-Demand Deep Solver (0% Rake) ----------------
+@app.get("/api/leaks")
+def get_leaks(severity: str = "all", street: str = "all", limit: int = 100) -> Dict[str, Any]:
+    return leak_store.summary_and_list(severity=severity, street=street, limit=limit)
 
 
-@app.get("/api/study/chart/{spot_id}")
-def study_get_chart(spot_id: str) -> Dict[str, Any]:
-    chart = get_study_chart(spot_id)
-    if chart is None:
-        raise HTTPException(status_code=404, detail="GTO tablosu bulunamadı")
-    return chart
+@app.post("/api/leaks/{leak_id}/deep-solve")
+def deep_solve_leak(leak_id: str) -> Dict[str, Any]:
+    leak = leak_store.get_leak(leak_id)
+    if leak is None:
+        raise HTTPException(status_code=404, detail="Blunder kaydı bulunamadı")
+    try:
+        analysis = run_deep_blunder_analysis(leak)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    updated = leak_store.attach_deep_analysis(leak_id, analysis)
+    return {"leak": updated, "deep_analysis": analysis}
 
 
-@app.get("/api/study/resolve-chart")
-def study_resolve_chart(
-    hero_pos: str = "BB",
-    villain_pos: Optional[str] = "BTN",
-    action_type: str = "vs_open",
-    players_mode: str = "2way",
-) -> Dict[str, Any]:
-    spot_id = resolve_visual_preflop_spot(hero_pos, villain_pos, action_type, players_mode=players_mode)
-    chart = get_study_chart(spot_id)
-    if chart is None:
-        raise HTTPException(status_code=404, detail="GTO tablosu bulunamadı")
-    return chart
-
-
-@app.get("/api/study/drill/preflop/{spot_id}")
-def study_drill_preflop(spot_id: str) -> Dict[str, Any]:
-    drill = generate_preflop_drill(spot_id)
-    if drill is None:
-        raise HTTPException(status_code=404, detail="Drill spotu bulunamadı")
-    return drill
-
-
-class VisualDrillRequest(BaseModel):
-    hero_pos: str = "BB"
-    villain_pos: Optional[str] = "BTN"
-    starting_spot: str = "preflop"  # preflop | flop | turn | river
-    action_type: str = "vs_open"    # rfi | vs_open | vs_3bet | vs_4bet | srp | 3bp
-
-
-@app.get("/api/study/curriculum")
-def study_list_curriculum() -> Dict[str, Any]:
-    return {"modules": list_curriculum()}
-
-
-@app.get("/api/study/drill/module/{module_id}")
-def study_drill_module(module_id: str) -> Dict[str, Any]:
-    mod = CURRICULUM_BY_ID.get(module_id)
-    if mod is None:
-        raise HTTPException(status_code=404, detail="Çalışma modülü bulunamadı")
-    if mod["kind"] == "preflop":
-        import random
-        chosen_spot = random.choice(mod["spot_ids"])
-        drill = generate_preflop_drill(chosen_spot)
-        if drill is None:
-            raise HTTPException(status_code=404, detail="Spot bulunamadı")
-        drill["module_id"] = module_id
-        drill["module_title"] = mod["title"]
-        return drill
-    return generate_postflop_drill(blueprint=blueprint, module_id=module_id)
-
-
-@app.post("/api/study/drill/visual")
-def study_drill_visual(req: VisualDrillRequest) -> Dict[str, Any]:
-    if req.starting_spot == "preflop":
-        spot_id = resolve_visual_preflop_spot(req.hero_pos, req.villain_pos, req.action_type)
-        drill = generate_preflop_drill(spot_id)
-        if drill is None:
-            raise HTTPException(status_code=404, detail="Spot bulunamadı")
-        return drill
-    pot_type = "3bp" if req.action_type == "3bp" else "srp"
-    street = req.starting_spot if req.starting_spot in ("flop", "turn", "river") else "flop"
-    v_pos = req.villain_pos if (req.villain_pos and req.villain_pos != req.hero_pos) else ("BB" if req.hero_pos != "BB" else "BTN")
-    return generate_postflop_drill(
-        blueprint=blueprint,
-        hero_pos=req.hero_pos,
-        villain_pos=v_pos,
-        pot_type=pot_type,
-        street=street,
-    )
-
-
-class RecordDrillRequest(BaseModel):
-    spot_id: str
-    title: str
-    mode: str
-    hero_pos: str
-    villain_pos: Optional[str] = None
-    user_action: str
-    best_action: str
-    probs: Dict[str, int]
-    is_correct: bool
-    hero_cards: List[str]
-    board: Optional[List[str]] = None
-    hand_key: Optional[str] = None
-    hand_detail: Optional[str] = None
-    pot: Optional[int] = None
-    to_call: Optional[int] = None
-    facing_bet: Optional[bool] = None
-    can_call: bool = True
-    action_context: str = ""
-    evs: Optional[Dict[str, float]] = None
-    module_id: Optional[str] = None
-    review_mistake_id: Optional[str] = None
-
-
-@app.post("/api/study/record")
-def study_record_drill(req: RecordDrillRequest) -> Dict[str, Any]:
-    return study_store.record_drill_attempt(**req.model_dump())
-
-
-@app.get("/api/study/mistakes")
-def study_get_mistakes(filter_mode: str = "all", limit: int = 80) -> Dict[str, Any]:
-    return study_store.get_summary_and_mistakes(filter_mode=filter_mode, limit=limit)
-
-
-@app.delete("/api/study/mistakes/{mistake_id}")
-def study_delete_mistake(mistake_id: str) -> Dict[str, Any]:
-    ok = study_store.delete_mistake(mistake_id)
+@app.delete("/api/leaks/{leak_id}")
+def delete_leak(leak_id: str) -> Dict[str, Any]:
+    ok = leak_store.delete_leak(leak_id)
     if not ok:
-        raise HTTPException(status_code=404, detail="Hata kaydı bulunamadı")
-    return {"deleted": True, "id": mistake_id}
+        raise HTTPException(status_code=404, detail="Kayıt bulunamadı")
+    return {"deleted": True, "id": leak_id}
 
 
-@app.post("/api/study/mistakes/clear-resolved")
-def study_clear_resolved() -> Dict[str, Any]:
-    removed = study_store.clear_resolved()
-    return {"removed": removed}
+@app.post("/api/leaks/clear")
+def clear_leaks() -> Dict[str, Any]:
+    return {"removed": leak_store.clear_all()}
 
 
-class StudyHandStartRequest(BaseModel):
-    hero_pos: str = "BB"
-    villain_pos: Optional[str] = "BTN"
-    starting_spot: str = "preflop"  # preflop | flop | turn | river
-    action_type: str = "vs_open"    # rfi | vs_open | vs_3bet | vs_4bet | srp | 3bp
-    players_mode: str = "2way"      # 2way | 3way
-    module_id: Optional[str] = None
-
-
-class StudyHandActionRequest(BaseModel):
-    action: str = Field(pattern="^(fold|check|call|bet|raise|all_in)$")
-    amount: int = 0
-
-
-@app.post("/api/study/hand/start")
-def study_hand_start(req: StudyHandStartRequest) -> Dict[str, Any]:
-    try:
-        sess = create_study_hand_session(
-            blueprint=blueprint,
-            hero_pos=req.hero_pos,
-            villain_pos=req.villain_pos,
-            starting_spot=req.starting_spot,
-            action_type=req.action_type,
-            players_mode=req.players_mode,
-            module_id=req.module_id,
-        )
-    except RuntimeError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    study_sessions[sess.study_id] = sess
-    # Keep session cache bounded
-    if len(study_sessions) > 60:
-        oldest = next(iter(study_sessions))
-        study_sessions.pop(oldest, None)
-    return serialize_study_hand_state(sess)
-
-
-@app.post("/api/study/hand/{study_id}/action")
-def study_hand_action(study_id: str, req: StudyHandActionRequest) -> Dict[str, Any]:
-    sess = study_sessions.get(study_id)
-    if sess is None:
-        raise HTTPException(status_code=404, detail="Study eli bulunamadı")
-    try:
-        grade, state = apply_study_hand_action(sess, req.action, req.amount, blueprint)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    # Automatically persist every street decision & mistake to disk
-    ctx_txt = (
-        f"{sess.title} · {grade['street'].title()} · Pot {grade['pot']}"
-        + (f" · Bet {grade['to_call']}" if grade["to_call"] > 0 else "")
-    )
-    study_store.record_drill_attempt(
-        spot_id=sess.spot_id,
-        title=f"{sess.title} ({grade['street'].title()})",
-        mode=grade["street"],
-        hero_pos=sess.hero_pos,
-        villain_pos=sess.villain_positions[0] if sess.villain_positions else None,
-        user_action=grade["user_action"],
-        best_action=grade["best_action"],
-        probs=grade["probs"],
-        is_correct=grade["is_correct"],
-        hero_cards=grade["hero_cards"],
-        board=grade["board"],
-        hand_key=grade["hand_label"] if grade["street"] == "preflop" else None,
-        hand_detail=grade["hand_label"],
-        pot=grade["pot"],
-        to_call=grade["to_call"],
-        facing_bet=grade["facing_bet"],
-        can_call=grade["can_call"],
-        action_context=ctx_txt,
-        module_id=sess.module_id,
-    )
-    return {"grade": grade, "state": state}
-
-
-@app.get("/api/study/drill/river")
-def study_drill_river() -> Dict[str, Any]:
-    try:
-        return generate_river_drill()
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+@app.get("/api/solver/status")
+def solver_status() -> Dict[str, Any]:
+    return get_deep_solver_status()

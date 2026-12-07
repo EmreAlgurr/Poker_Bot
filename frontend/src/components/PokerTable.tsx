@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  BookOpen,
   Compass,
   Cpu,
   History,
   Palette,
   Settings,
+  ShieldAlert,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -35,7 +35,7 @@ interface PokerTableProps {
   onBackToLobby: () => void;
   onOpenHistory: () => void;
   onOpenGtoLab: () => void;
-  onOpenStudy: () => void;
+  onOpenLeaks: () => void;
 }
 
 const STREETS: { key: StreetPhase; label: string }[] = [
@@ -54,7 +54,7 @@ export const PokerTable: React.FC<PokerTableProps> = ({
   onBackToLobby,
   onOpenHistory,
   onOpenGtoLab,
-  onOpenStudy,
+  onOpenLeaks,
 }) => {
   const [gameId] = useState(initialData.game_id);
   const [gameState, setGameState] = useState<GameState>(initialData.state);
@@ -363,11 +363,11 @@ export const PokerTable: React.FC<PokerTableProps> = ({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={onOpenStudy}
+            onClick={onOpenLeaks}
             className="px-3 py-1.5 rounded-lg bg-[#1a1d24] hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 flex items-center gap-1.5 cursor-pointer transition"
           >
-            <BookOpen className="w-3.5 h-3.5 text-zinc-400" />
-            Study
+            <ShieldAlert className="w-3.5 h-3.5 text-rose-400" />
+            Leak Finder
           </button>
 
           <button
