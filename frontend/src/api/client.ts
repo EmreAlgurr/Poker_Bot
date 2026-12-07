@@ -169,4 +169,9 @@ export const api = {
     }),
 
   getDeepSolverStatus: () => request<DeepSolverStatus>('/api/solver/status'),
+
+  texasSolveLive: (gameId: string) =>
+    request<DeepAnalysisResult>(`/api/game/${gameId}/texas-solve`, {
+      method: 'POST',
+    }),
 };

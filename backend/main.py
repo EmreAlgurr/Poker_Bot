@@ -773,6 +773,50 @@ def clear_leaks() -> Dict[str, Any]:
     return {"removed": leak_store.clear_all()}
 
 
+@app.post("/api/game/{game_id}/texas-solve")
+def live_texas_solve(game_id: str) -> Dict[str, Any]:
+    session = _get_session(game_id)
+    table = session.table
+    hero = table.seats[session.hero_seat]
+    if len(table.board) not in (3, 4, 5) or len(hero.hole_cards) != 2:
+        raise HTTPException(
+            status_code=400,
+            detail="TexasSolver yalnızca Postflop (Flop, Turn, River) ellerinde çalışır.",
+        )
+
+    opp_seats = [
+        s for s in table.seats
+        if s.seat_idx != session.hero_seat and s.in_hand and not s.folded
+    ]
+    active_ids = [s.seat_idx for s in table.seats if s.in_hand and not s.folded]
+    n_seats = len(table.seats)
+    post_order = [
+        (table.dealer_idx + off) % n_seats
+        for off in range(1, n_seats + 1)
+        if ((table.dealer_idx + off) % n_seats) in active_ids
+    ]
+    hero_is_ip = len(post_order) >= 2 and post_order[-1] == session.hero_seat
+    legal = table.get_legal_actions(session.hero_seat)
+    eff_st = min(
+        hero.chips,
+        max((s.chips for s in opp_seats), default=hero.chips),
+    )
+
+    spot = {
+        "board": cards_to_strs(table.board),
+        "hero_cards": cards_to_strs(hero.hole_cards),
+        "hero_is_ip": hero_is_ip,
+        "pot": int(table.pot),
+        "to_call": int(legal.call_amount if legal else 0),
+        "eff_stack": int(max(20, eff_st)),
+        "big_blind": int(table.big_blind),
+    }
+    try:
+        return run_deep_blunder_analysis(spot)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.get("/api/solver/status")
 def solver_status() -> Dict[str, Any]:
     return get_deep_solver_status()
