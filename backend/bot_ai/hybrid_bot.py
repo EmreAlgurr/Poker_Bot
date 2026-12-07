@@ -344,6 +344,7 @@ def decide_action(
     fast_mode: bool = False,
     use_subgame_solver: bool = True,
     think_mode: str = "standard",  # "fast" | "standard" (<0.1s) | "pro_deep" (1-2s tournament mode)
+    use_v6: bool = True,
 ) -> BotDecision:
     """Choose a legal action and construct a detailed Turkish explanation."""
     r = rng or random.Random()
@@ -397,7 +398,7 @@ def decide_action(
 
         v6_hit = None
         is_six_max = len(table.seats) > 2
-        if profile.key == "gto_pro" and is_six_max and is_cpp_v6_available() and ensure_v6_loaded():
+        if use_v6 and profile.key == "gto_pro" and is_six_max and is_cpp_v6_available() and ensure_v6_loaded():
             b169 = cpp_preflop_exact_169(seat.hole_cards[0], seat.hole_cards[1])
             lmask = _v4_legal_mask(legal, eff_stack, table.pot, 0)
             pos_i = _POS_TO_6MAX_IDX.get(position, 3)
@@ -602,7 +603,7 @@ def decide_action(
 
     # Query MCCFR Blueprint (prefer converged v6 Compact-Pro 6-Max blueprint on 6-Max tables, v3 on 1v1 HU!)
     v6_post_hit = None
-    if profile.key == "gto_pro" and len(table.seats) > 2 and is_cpp_v6_available() and ensure_v6_loaded():
+    if use_v6 and profile.key == "gto_pro" and len(table.seats) > 2 and is_cpp_v6_available() and ensure_v6_loaded():
         b64, t64 = cpp_postflop_bucket_2d_64(seat.hole_cards[0], seat.hole_cards[1], table.board)
         lmask = _v4_legal_mask(legal, eff_stack, table.pot, street_idx)
         spr_b = _v4_spr_bucket(eff_stack, table.pot)

@@ -25,6 +25,7 @@ from bot_ai.benchmark import (
     DEFAULT_BENCHMARK_PATH,
     DEFAULT_SNAPSHOT_V1_PATH,
     BenchmarkStore,
+    run_6max_benchmark,
     run_full_benchmark,
 )
 from bot_ai.coach import analyze_completed_hand, get_live_coach_advice
@@ -273,7 +274,8 @@ class TrainRequest(BaseModel):
 
 
 class BenchmarkRequest(BaseModel):
-    pairs_per_opponent: int = Field(default=500, ge=50, le=2500)
+    pairs_per_opponent: int = Field(default=100, ge=20, le=2500)
+    mode: str = Field(default="6max_v6", pattern="^(6max_v6|heads_up)$")
 
 
 class ChatMessageIn(BaseModel):
@@ -697,22 +699,38 @@ def start_benchmark(req: BenchmarkRequest) -> Dict[str, Any]:
         if bench_status.running:
             raise HTTPException(status_code=409, detail="Benchmark zaten çalışıyor")
         bench_status.running = True
-        bench_status.last_message = (
-            f"Duplicate Arena çalışıyor ({req.pairs_per_opponent * 2 * 5:,} el)..."
-        )
+        if req.mode == "6max_v6":
+            total_planned = req.pairs_per_opponent * 6 * 5
+            bench_status.last_message = (
+                f"6-Max v6.1 Duplicate Arena çalışıyor ({total_planned:,} el · 6 koltuk rotasyonu)..."
+            )
+        else:
+            total_planned = req.pairs_per_opponent * 2 * 5
+            bench_status.last_message = (
+                f"1v1 HU Duplicate Arena çalışıyor ({total_planned:,} el)..."
+            )
 
     def _run() -> None:
         try:
-            res = run_full_benchmark(
-                blueprint_path=BLUEPRINT_PATH,
-                snapshot_v1_path=DEFAULT_SNAPSHOT_V1_PATH,
-                pairs_per_opponent=req.pairs_per_opponent,
-                base_seed=424242,
-                store=benchmark_store,
-            )
+            if req.mode == "6max_v6":
+                res = run_6max_benchmark(
+                    blueprint_path=BLUEPRINT_PATH,
+                    deals_per_opponent=req.pairs_per_opponent,
+                    base_seed=424242,
+                    store=benchmark_store,
+                )
+            else:
+                res = run_full_benchmark(
+                    blueprint_path=BLUEPRINT_PATH,
+                    snapshot_v1_path=DEFAULT_SNAPSHOT_V1_PATH,
+                    pairs_per_opponent=req.pairs_per_opponent,
+                    base_seed=424242,
+                    store=benchmark_store,
+                )
             with bench_status.lock:
+                label = res.get("engine_label", "GTO Pro")
                 bench_status.last_message = (
-                    f"Tamamlandı! Poker Elo: {res['elo']} ({res['tier_tr']}) · {res['overall_bb_per_100']:+.2f} BB/100 ({res['elapsed_seconds']}s)"
+                    f"Tamamlandı ({label})! Poker Elo: {res['elo']} ({res['tier_tr']}) · {res['overall_bb_per_100']:+.2f} BB/100 ({res['elapsed_seconds']}s)"
                 )
         except Exception as exc:
             with bench_status.lock:
@@ -722,7 +740,7 @@ def start_benchmark(req: BenchmarkRequest) -> Dict[str, Any]:
                 bench_status.running = False
 
     threading.Thread(target=_run, daemon=True).start()
-    return {"started": True, "pairs_per_opponent": req.pairs_per_opponent}
+    return {"started": True, "pairs_per_opponent": req.pairs_per_opponent, "mode": req.mode}
 
 
 @app.get("/api/benchmark/status")

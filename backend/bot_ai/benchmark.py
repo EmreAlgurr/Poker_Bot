@@ -20,6 +20,7 @@ _BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _BACKEND_DIR not in sys.path:
     sys.path.insert(0, _BACKEND_DIR)
 
+from bot_ai.cpp_bridge import cpp_v6_load, get_v6_stats
 from bot_ai.hybrid_bot import BotDecision, decide_action
 from bot_ai.mccfr import BlueprintLookup
 from bot_ai.opponent_model import OpponentModel
@@ -35,6 +36,14 @@ ANCHOR_OPPONENTS: List[Dict[str, Any]] = [
     {"key": "tag", "name_tr": "TAG Köpekbalığı", "anchor_elo": 1350, "profile": "tag"},
     {"key": "lag", "name_tr": "LAG Avcı", "anchor_elo": 1400, "profile": "lag"},
     {"key": "gto_baseline_v1", "name_tr": "Eski GTO v1 (120k El)", "anchor_elo": 1550, "profile": "gto_pro"},
+]
+
+ANCHOR_OPPONENTS_6MAX: List[Dict[str, Any]] = [
+    {"key": "random_6max", "name_tr": "5× Rastgele Bot", "anchor_elo": 800, "profile": "random"},
+    {"key": "calling_station_6max", "name_tr": "5× Calling Station", "anchor_elo": 1100, "profile": "calling_station"},
+    {"key": "tag_6max", "name_tr": "5× TAG Köpekbalığı", "anchor_elo": 1350, "profile": "tag"},
+    {"key": "lag_6max", "name_tr": "5× LAG Avcı", "anchor_elo": 1400, "profile": "lag"},
+    {"key": "gto_v3_6max", "name_tr": "5× Eski GTO v3 (12M El)", "anchor_elo": 1550, "profile": "gto_pro", "use_v6": False},
 ]
 
 
@@ -332,6 +341,8 @@ def run_full_benchmark(
     result = {
         "run_id": uuid.uuid4().hex[:8],
         "timestamp": datetime.now(timezone.utc).isoformat(),
+        "mode": "heads_up",
+        "engine_label": "HoldemGTO v3 (1v1 HU)",
         "blueprint_iterations": bp.total_iterations,
         "infosets": bp.infosets,
         "avg_regret": bp.avg_regret,
@@ -350,32 +361,241 @@ def run_full_benchmark(
     return result
 
 
+def play_duplicate_6max_deal(
+    challenger_bp: BlueprintLookup,
+    opp_cfg: Dict[str, Any],
+    opp_bp: BlueprintLookup,
+    deal_seed: int,
+    models_by_rot: List[Dict[int, OpponentModel]],
+) -> int:
+    """Play 6 mirrored 6-Max hands (100 BB) rotating Challenger through seats 0..5.
+
+    Every rotation uses the exact same deck (`deal_seed`) and same action RNG seed so
+    identical policies produce exact 0.00 +/- 0.00 BB/100 zero-sum variance.
+    Returns total Challenger net chips across the 6 hands.
+    """
+    opp_key = opp_cfg["key"]
+    opp_prof = opp_cfg["profile"]
+    opp_use_v6 = bool(opp_cfg.get("use_v6", False))
+    total_net = 0
+
+    for challenger_seat in range(6):
+        cfg = []
+        for s in range(6):
+            if s == challenger_seat:
+                cfg.append({"name": "GTO v6.1", "is_human": False, "profile": "gto_pro", "chips": 1000})
+            else:
+                cfg.append({"name": f"{opp_cfg['name_tr']} #{s+1}", "is_human": False, "profile": opp_prof, "chips": 1000})
+
+        table = PokerTable(
+            mode="six_max",
+            small_blind=5,
+            big_blind=10,
+            starting_stack=1000,
+            players_config=cfg,
+        )
+        table.start_new_hand(seed=deal_seed)
+        models = models_by_rot[challenger_seat]
+        rot_rng = random.Random(deal_seed * 31 + 7)
+
+        safety = 0
+        while table.phase not in ("idle", "showdown") and table.current_actor is not None:
+            safety += 1
+            if safety > 160:
+                raise RuntimeError("6-Max benchmark hand exceeded 160 actions")
+            actor = table.current_actor
+            if actor == challenger_seat:
+                dec = decide_action(
+                    table,
+                    actor,
+                    "gto_pro",
+                    models,
+                    challenger_bp,
+                    rng=rot_rng,
+                    fast_mode=True,
+                    use_subgame_solver=True,
+                    use_v6=True,
+                )
+                table.apply_action(actor, dec.action, dec.amount)
+            else:
+                if opp_key == "random_6max":
+                    act, amt = _random_bot_action(table, actor, rot_rng)
+                    table.apply_action(actor, act, amt)
+                else:
+                    dec = decide_action(
+                        table,
+                        actor,
+                        opp_prof,
+                        models,
+                        opp_bp,
+                        rng=rot_rng,
+                        fast_mode=True,
+                        use_subgame_solver=False,
+                        use_v6=opp_use_v6,
+                    )
+                    table.apply_action(actor, dec.action, dec.amount)
+
+        _update_models_for_hand(table, models)
+        total_net += table.seats[challenger_seat].chips - 1000
+
+    return total_net
+
+
+def _run_6max_opponent_match_worker(
+    args: Tuple[str, Dict[str, Any], int, int],
+) -> Dict[str, Any]:
+    """Worker running `deals` duplicate 6-Max deals (x6 hands each) against a 5-opponent pool."""
+    bp_path, opp_cfg, deals, base_seed = args
+    bp = BlueprintLookup(bp_path if os.path.exists(bp_path) else None)
+    # Ensure latest v6.1 checkpoint is loaded inside worker process
+    cpp_v6_load()
+
+    models_by_rot = [
+        {s: OpponentModel(s, f"Seat {s}") for s in range(6)}
+        for _ in range(6)
+    ]
+
+    deal_bbs: List[float] = []
+    for k in range(deals):
+        net_ch = play_duplicate_6max_deal(
+            challenger_bp=bp,
+            opp_cfg=opp_cfg,
+            opp_bp=bp,
+            deal_seed=base_seed + k * 13 + 7,
+            models_by_rot=models_by_rot,
+        )
+        deal_bbs.append(net_ch / 10.0)  # big_blind = 10
+
+    hands = deals * 6
+    mean_deal_bb = statistics.mean(deal_bbs)
+    bb_per_100 = (mean_deal_bb / 6.0) * 100.0
+    mbb_per_hand = bb_per_100 * 10.0
+    if deals > 1:
+        se_deal = statistics.stdev(deal_bbs) / math.sqrt(deals)
+        ci95_bb100 = 1.96 * (se_deal / 6.0) * 100.0
+    else:
+        ci95_bb100 = 0.0
+
+    # In 6-Max, +20 BB/100 corresponds to ~73% match win probability
+    win_prob = 1.0 / (1.0 + math.exp(-max(-200.0, min(200.0, bb_per_100)) / 20.0))
+
+    if bb_per_100 - ci95_bb100 > 0:
+        verdict = "Net Galibiyet"
+    elif bb_per_100 > 0:
+        verdict = "Üstün"
+    elif bb_per_100 + ci95_bb100 >= 0:
+        verdict = "Başabaş"
+    else:
+        verdict = "Geride"
+
+    return {
+        "opponent_key": opp_cfg["key"],
+        "opponent_name": opp_cfg["name_tr"],
+        "anchor_elo": opp_cfg["anchor_elo"],
+        "pairs": deals,
+        "hands": hands,
+        "bb_per_100": round(bb_per_100, 2),
+        "ci95_bb_per_100": round(ci95_bb100, 2),
+        "mbb_per_hand": round(mbb_per_hand, 1),
+        "win_prob": round(win_prob, 4),
+        "verdict_tr": verdict,
+    }
+
+
+def run_6max_benchmark(
+    blueprint_path: str = DEFAULT_BLUEPRINT_PATH,
+    deals_per_opponent: int = 100,
+    base_seed: int = 424242,
+    workers: int = 5,
+    store: Optional[BenchmarkStore] = None,
+) -> Dict[str, Any]:
+    """Run True 6-Max Duplicate-Dealing matches (6 seat rotations/deal) for HoldemGTO v6.1."""
+    t0 = time.perf_counter()
+
+    cur_pp = os.environ.get("PYTHONPATH", "")
+    if _BACKEND_DIR not in cur_pp:
+        os.environ["PYTHONPATH"] = _BACKEND_DIR + (os.pathsep + cur_pp if cur_pp else "")
+
+    # Refresh v6.1 checkpoint stats from disk (picks up overnight training automatically!)
+    v6_stats = cpp_v6_load() or get_v6_stats()
+
+    tasks = [
+        (blueprint_path, opp, deals_per_opponent, base_seed + idx * 10000)
+        for idx, opp in enumerate(ANCHOR_OPPONENTS_6MAX)
+    ]
+
+    if workers > 1 and deals_per_opponent >= 20:
+        with ProcessPoolExecutor(max_workers=min(workers, len(tasks))) as pool:
+            matches = list(pool.map(_run_6max_opponent_match_worker, tasks))
+    else:
+        matches = [_run_6max_opponent_match_worker(t) for t in tasks]
+
+    elo, tier = compute_poker_elo(matches)
+    overall_bb100 = round(statistics.mean(m["bb_per_100"] for m in matches), 2)
+    overall_mbb = round(overall_bb100 * 10.0, 1)
+    total_hands = sum(m["hands"] for m in matches)
+    elapsed = round(time.perf_counter() - t0, 2)
+
+    result = {
+        "run_id": uuid.uuid4().hex[:8],
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "mode": "6max_v6",
+        "engine_label": "HoldemGTO v6.1 (6-Max)",
+        "blueprint_iterations": int(v6_stats.get("total_iterations", 0)),
+        "infosets": int(v6_stats.get("infosets", 0)),
+        "avg_regret": float(v6_stats.get("avg_regret", 0.0)),
+        "pairs_per_opponent": deals_per_opponent,
+        "total_hands": total_hands,
+        "elo": elo,
+        "tier_tr": tier,
+        "overall_bb_per_100": overall_bb100,
+        "overall_mbb_per_hand": overall_mbb,
+        "elapsed_seconds": elapsed,
+        "matches": matches,
+    }
+
+    if store is not None:
+        store.save_run(result)
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run Duplicate Poker Elo Benchmark Arena")
-    parser.add_argument("--pairs", type=int, default=250, help="Duplicate pairs per opponent (x2 hands)")
+    parser.add_argument("--mode", type=str, default="6max_v6", choices=["6max_v6", "heads_up"])
+    parser.add_argument("--pairs", type=int, default=100, help="Duplicate deals/pairs per opponent")
     parser.add_argument("--blueprint", type=str, default=DEFAULT_BLUEPRINT_PATH)
     parser.add_argument("--snapshot-v1", type=str, default=DEFAULT_SNAPSHOT_V1_PATH)
     parser.add_argument("--history", type=str, default=DEFAULT_BENCHMARK_PATH)
-    parser.add_argument("--seed", type=int, default=2026)
+    parser.add_argument("--seed", type=int, default=424242)
     args = parser.parse_args()
 
     store = BenchmarkStore(args.history)
-    print(f"Duplicate Poker Elo Benchmark basliyor ({args.pairs} cift/rakip = {args.pairs * 2 * len(ANCHOR_OPPONENTS):,} el)...")
-    res = run_full_benchmark(
-        blueprint_path=args.blueprint,
-        snapshot_v1_path=args.snapshot_v1,
-        pairs_per_opponent=args.pairs,
-        base_seed=args.seed,
-        store=store,
-    )
+    if args.mode == "6max_v6":
+        print(f"6-Max v6.1 Duplicate Benchmark basliyor ({args.pairs} dagitim/masa = {args.pairs * 6 * len(ANCHOR_OPPONENTS_6MAX):,} el)...")
+        res = run_6max_benchmark(
+            blueprint_path=args.blueprint,
+            deals_per_opponent=args.pairs,
+            base_seed=args.seed,
+            store=store,
+        )
+    else:
+        print(f"1v1 HU Duplicate Benchmark basliyor ({args.pairs} cift/rakip = {args.pairs * 2 * len(ANCHOR_OPPONENTS):,} el)...")
+        res = run_full_benchmark(
+            blueprint_path=args.blueprint,
+            snapshot_v1_path=args.snapshot_v1,
+            pairs_per_opponent=args.pairs,
+            base_seed=args.seed,
+            store=store,
+        )
     print(
         f"\n>>> POKER ELO: {res['elo']} ({res['tier_tr']}) | "
         f"Ortalama: {res['overall_bb_per_100']:+.2f} BB/100 ({res['overall_mbb_per_hand']:+.1f} mbb/h) | "
+        f"Egitim: {res['blueprint_iterations']:,} el ({res['infosets']:,} infoset) | "
         f"Sure: {res['elapsed_seconds']}s <<<"
     )
     for m in res["matches"]:
         print(
-            f"  - {m['opponent_name']:<22} (Elo {m['anchor_elo']}) : "
+            f"  - {m['opponent_name']:<24} (Elo {m['anchor_elo']}) : "
             f"{m['bb_per_100']:+7.2f} +/- {m['ci95_bb_per_100']:.2f} BB/100 "
             f"({m['mbb_per_hand']:+6.1f} mbb/h) [{m['verdict_tr']}]"
         )

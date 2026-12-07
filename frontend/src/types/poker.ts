@@ -362,9 +362,13 @@ export interface BenchmarkMatch {
   verdict_tr: string;
 }
 
+export type BenchmarkMode = '6max_v6' | 'heads_up';
+
 export interface BenchmarkResult {
   run_id: string;
   timestamp: string;
+  mode?: BenchmarkMode;
+  engine_label?: string;
   blueprint_iterations: number;
   infosets: number;
   avg_regret: number;

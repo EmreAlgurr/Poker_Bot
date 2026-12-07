@@ -96,10 +96,10 @@ export const api = {
 
   getTrainingStatus: () => request<MccfrStatus>('/api/mccfr/status'),
 
-  startBenchmark: (pairs_per_opponent: number) =>
-    request<{ started: boolean; pairs_per_opponent: number }>('/api/benchmark/run', {
+  startBenchmark: (pairs_per_opponent: number, mode: '6max_v6' | 'heads_up' = '6max_v6') =>
+    request<{ started: boolean; pairs_per_opponent: number; mode: string }>('/api/benchmark/run', {
       method: 'POST',
-      body: JSON.stringify({ pairs_per_opponent }),
+      body: JSON.stringify({ pairs_per_opponent, mode }),
     }),
 
   getBenchmarkStatus: () => request<BenchmarkStatus>('/api/benchmark/status'),

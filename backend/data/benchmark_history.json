@@ -1,5 +1,83 @@
 [
   {
+    "run_id": "87abe88f",
+    "timestamp": "2026-12-07T22:56:21.341460+00:00",
+    "mode": "6max_v6",
+    "engine_label": "HoldemGTO v6.1 (6-Max)",
+    "blueprint_iterations": 40000000,
+    "infosets": 71631,
+    "avg_regret": 5.1e-05,
+    "pairs_per_opponent": 50,
+    "total_hands": 1500,
+    "elo": 1349,
+    "tier_tr": "Orta",
+    "overall_bb_per_100": -5.65,
+    "overall_mbb_per_hand": -56.5,
+    "elapsed_seconds": 8.34,
+    "matches": [
+      {
+        "opponent_key": "random_6max",
+        "opponent_name": "5× Rastgele Bot",
+        "anchor_elo": 800,
+        "pairs": 50,
+        "hands": 300,
+        "bb_per_100": 19.83,
+        "ci95_bb_per_100": 431.94,
+        "mbb_per_hand": 198.3,
+        "win_prob": 0.7294,
+        "verdict_tr": "Üstün"
+      },
+      {
+        "opponent_key": "calling_station_6max",
+        "opponent_name": "5× Calling Station",
+        "anchor_elo": 1100,
+        "pairs": 50,
+        "hands": 300,
+        "bb_per_100": 53.77,
+        "ci95_bb_per_100": 225.65,
+        "mbb_per_hand": 537.7,
+        "win_prob": 0.9363,
+        "verdict_tr": "Üstün"
+      },
+      {
+        "opponent_key": "tag_6max",
+        "opponent_name": "5× TAG Köpekbalığı",
+        "anchor_elo": 1350,
+        "pairs": 50,
+        "hands": 300,
+        "bb_per_100": -123.83,
+        "ci95_bb_per_100": 210.06,
+        "mbb_per_hand": -1238.3,
+        "win_prob": 0.002,
+        "verdict_tr": "Başabaş"
+      },
+      {
+        "opponent_key": "lag_6max",
+        "opponent_name": "5× LAG Avcı",
+        "anchor_elo": 1400,
+        "pairs": 50,
+        "hands": 300,
+        "bb_per_100": 15.4,
+        "ci95_bb_per_100": 254.05,
+        "mbb_per_hand": 154.0,
+        "win_prob": 0.6835,
+        "verdict_tr": "Üstün"
+      },
+      {
+        "opponent_key": "gto_v3_6max",
+        "opponent_name": "5× Eski GTO v3 (12M El)",
+        "anchor_elo": 1550,
+        "pairs": 50,
+        "hands": 300,
+        "bb_per_100": 6.57,
+        "ci95_bb_per_100": 95.51,
+        "mbb_per_hand": 65.7,
+        "win_prob": 0.5814,
+        "verdict_tr": "Üstün"
+      }
+    ]
+  },
+  {
     "run_id": "6422b59e",
     "timestamp": "2026-12-07T22:39:35.632540+00:00",
     "blueprint_iterations": 12000000,
