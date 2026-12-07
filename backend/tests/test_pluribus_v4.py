@@ -155,10 +155,10 @@ def test_v6_compact_6max_blueprint():
     assert st["total_iterations"] >= 1_000_000
     assert st["infosets"] >= 5_000
 
-    # Preflop UTG AA should overwhelmingly raise, UTG 72o should overwhelmingly fold
-    q_aa = cpp_v6_query(0, 0, 0, 0, cpp_preflop_exact_169(str_to_card("As"), str_to_card("Ah")), 0, 0, 0, 31)
-    q_72 = cpp_v6_query(0, 0, 0, 0, cpp_preflop_exact_169(str_to_card("7s"), str_to_card("2d")), 0, 0, 0, 31)
-    assert q_aa is not None and q_aa["probs"]["raise"] > 0.60
+    # Preflop UTG AA should overwhelmingly raise, UTG 72o should overwhelmingly fold (no open-limp mask=29)
+    q_aa = cpp_v6_query(0, 0, 0, 0, cpp_preflop_exact_169(str_to_card("As"), str_to_card("Ah")), 0, 0, 0, 29)
+    q_72 = cpp_v6_query(0, 0, 0, 0, cpp_preflop_exact_169(str_to_card("7s"), str_to_card("2d")), 0, 0, 0, 29)
+    assert q_aa is not None and q_aa["probs"]["raise"] > 0.85
     assert q_72 is not None and q_72["probs"]["fold"] > 0.70
 
     # Postflop 24-bucket draw separation

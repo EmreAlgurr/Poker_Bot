@@ -405,6 +405,9 @@ def decide_action(
                 1 for ev in table.hand_events
                 if ev.kind == "action" and ev.street == "preflop" and ev.action == "call"
             )
+            # Match v6.1 no-open-limp legal mask for UTG/HJ/CO/BTN in unopened pots
+            if facing_raises_pre == 0 and pre_calls == 0 and pos_i < 4 and not legal.can_check:
+                lmask &= ~2
             v6_hit = cpp_v6_query(
                 street=0,
                 pos_or_ip=pos_i,

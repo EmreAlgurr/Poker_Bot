@@ -158,7 +158,7 @@ class CppMCCFR6MaxV6Trainer {
 public:
     static constexpr int NUM_SEATS = 6;    // 0=UTG, 1=HJ, 2=CO, 3=BTN, 4=SB, 5=BB
     static constexpr int STACK_SIZE = 200; // 100 BB (SB=1, BB=2)
-    static constexpr uint32_t CKPT_MAGIC = 0x504B4337u; // "PKC7" (v6-XL 64-bucket + SRP/3BP + Squeeze)
+    static constexpr uint32_t CKPT_MAGIC = 0x504B4338u; // "PKC8" (v6.1: full 4-bet postflop + no open-limp)
 
     std::unordered_map<uint64_t, CFRNodeV4> nodes;
     int64_t total_iterations = 0;
@@ -506,22 +506,28 @@ private:
         uint8_t legal[5];
         int n_acts = 0;
         uint32_t lmask = 0;
+        // Standard 6-Max GTO rule: UTG/HJ/CO/BTN do not open-limp into an unopened pot (only SB/BB can call/check)
+        bool disallow_open_limp = (st.street == 0 && st.preflop_raises == 0 && st.preflop_callers == 0 && actor < 4);
         if (to_call > 0) {
             legal[n_acts++] = 0; lmask |= 1u;
-            legal[n_acts++] = 1; lmask |= 2u;
+            if (!disallow_open_limp) {
+                legal[n_acts++] = 1; lmask |= 2u;
+            }
         } else {
             legal[n_acts++] = 1; lmask |= 2u;
         }
 
-        int max_raises = (st.street == 0) ? 3 : 2;
+        // Allow full Bet -> Raise -> 3-Bet -> 4-Bet/All-In on ALL streets (no artificial 2-bet cap!)
+        int max_raises = 4;
         if (my_stack > to_call && count_can_act(st) >= 2 && st.raises_on_street < max_raises) {
             int rem = my_stack - to_call;
-            if (rem <= static_cast<int>(st.pot * 0.45) + 4) {
+            if (rem <= static_cast<int>(st.pot * 0.45) + 4 || st.raises_on_street >= 3) {
+                // On 4-bet+ or short remaining stack, jam all-in
                 legal[n_acts++] = 4; lmask |= 16u;
             } else {
                 legal[n_acts++] = 2; lmask |= 4u;
                 legal[n_acts++] = 3; lmask |= 8u;
-                if (rem >= static_cast<int>(st.pot * 1.1) || st.street == 3) {
+                if (rem >= static_cast<int>(st.pot * 1.1) || st.street == 3 || st.raises_on_street >= 2) {
                     legal[n_acts++] = 4; lmask |= 16u;
                 }
             }
