@@ -90,10 +90,10 @@ export const LeakFinderModal: React.FC<LeakFinderModalProps> = ({ open, fourColo
           <div className="rounded-xl bg-[#181b20] border border-zinc-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <div className="flex items-center gap-2 text-zinc-300 flex-wrap">
               <span className="px-2 py-0.5 rounded bg-rose-950/70 border border-rose-800/60 text-rose-300 font-semibold">
-                BLUNDER ≥ 2.5 BB (veya %15 Pot)
+                BLUNDER: v6.1 GTO &lt; %10
               </span>
               <span className="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-800/60 text-amber-300 font-semibold">
-                HATA ≥ 1.0 BB (veya %8 Pot)
+                HATA: v6.1 GTO &lt; %22
               </span>
               <span className="text-zinc-500">· Rake: %0</span>
             </div>
@@ -269,15 +269,13 @@ export const LeakFinderModal: React.FC<LeakFinderModalProps> = ({ open, fourColo
                           </div>
                           <div className="text-[11px] text-zinc-400 mt-1 flex items-center gap-2 flex-wrap">
                             <span>
-                              Sen: <strong className="text-rose-300 uppercase">{lk.user_action}</strong> (EV{' '}
-                              {lk.chosen_ev_chips >= 0 ? '+' : ''}
-                              {lk.chosen_ev_chips})
+                              Sen: <strong className="text-rose-300 uppercase">{lk.user_action}</strong> (v6.1 GTO %
+                              {lk.gto_probs?.[lk.user_action] ?? 0})
                             </span>
                             <span>→</span>
                             <span>
-                              En İyi: <strong className="text-emerald-400 uppercase">{lk.best_action}</strong> (EV{' '}
-                              {lk.best_ev_chips >= 0 ? '+' : ''}
-                              {lk.best_ev_chips})
+                              v6.1 Öneri: <strong className="text-emerald-400 uppercase">{lk.best_action}</strong> (%
+                              {lk.gto_probs?.[lk.best_action] ?? 0})
                             </span>
                             {isPostflop && (
                               <span className="font-mono text-[10px] text-zinc-300 bg-[#101216] px-1.5 py-0.5 rounded border border-zinc-800">

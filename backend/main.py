@@ -475,10 +475,12 @@ def submit_action(game_id: str, req: PlayerActionRequest) -> Dict[str, Any]:
         if sizing_opts:
             ev_map["raise"] = max(float(s["ev_chips"]) for s in sizing_opts)
 
-        if act_key in ev_map and len(ev_map) >= 2:
-            best_ev_key, best_ev_val = max(ev_map.items(), key=lambda kv: kv[1])
-            chosen_ev_val = ev_map[act_key]
-            if act_key != best_ev_key and best_ev_val > chosen_ev_val:
+        # Auto-capture Blunders & Mistakes based on v6.1 GTO Pro policy deviation (0% rake)
+        if gto_probs and act_key in gto_probs:
+            best_gto_key = max(gto_probs.items(), key=lambda kv: kv[1])[0]
+            best_ev_val = ev_map.get(best_gto_key, 0.0) if ev_map else 0.0
+            chosen_ev_val = ev_map.get(act_key, 0.0) if ev_map else 0.0
+            if act_key != best_gto_key:
                 hero_pos = table.hand_positions.get(session.hero_seat, "BTN")
                 opp_seats = [
                     s for s in table.seats
@@ -511,11 +513,12 @@ def submit_action(game_id: str, req: PlayerActionRequest) -> Dict[str, Any]:
                     eff_stack=int(eff_st),
                     big_blind=int(table.big_blind),
                     user_action=act_key,
-                    best_action=best_ev_key,
+                    best_action=best_gto_key,
                     chosen_ev_chips=chosen_ev_val,
                     best_ev_chips=best_ev_val,
                     gto_probs={k: float(v) for k, v in gto_probs.items()},
                     equity_pct=float(coach_snap.get("equity_pct", 0.0)),
+                    use_gto_policy=True,
                 )
 
     try:

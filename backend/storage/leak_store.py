@@ -24,6 +24,20 @@ def classify_ev_loss(ev_loss_bb: float, ev_loss_pot_pct: float) -> Optional[str]
     return None
 
 
+def classify_gto_deviation(chosen_prob_pct: float, best_prob_pct: float) -> Optional[str]:
+    """Classify a decision by how strongly it deviates from our v6.1 GTO Pro policy (0-100 scale).
+
+    - BLUNDER : chosen action < 10% GTO freq AND best action >= 60% (or gap >= 75%)
+    - MISTAKE : chosen action < 22% GTO freq AND best action >= 48% (or gap >= 50%)
+    """
+    gap = float(best_prob_pct) - float(chosen_prob_pct)
+    if (chosen_prob_pct < 10.0 and best_prob_pct >= 60.0) or gap >= 75.0:
+        return "blunder"
+    if (chosen_prob_pct < 22.0 and best_prob_pct >= 48.0) or gap >= 50.0:
+        return "mistake"
+    return None
+
+
 class LeakStore:
     """Thread-safe disk persistence for live table EV Blunders, Mistakes, and Deep Solver analyses."""
 
@@ -74,14 +88,20 @@ class LeakStore:
         best_ev_chips: float,
         gto_probs: Dict[str, float],
         equity_pct: float,
+        use_gto_policy: bool = False,
     ) -> Optional[Dict[str, Any]]:
-        """Record a leak if EV loss crosses the Mistake or Blunder threshold."""
+        """Record a leak if v6.1 GTO policy deviation (or EV loss) crosses Mistake/Blunder threshold."""
         ev_loss_chips = max(0.0, float(best_ev_chips) - float(chosen_ev_chips))
         bb = max(1, int(big_blind))
         ev_loss_bb = round(ev_loss_chips / bb, 2)
         ev_loss_pot_pct = round((ev_loss_chips / max(1.0, float(pot))) * 100.0, 1)
 
-        severity = classify_ev_loss(ev_loss_bb, ev_loss_pot_pct)
+        if use_gto_policy and gto_probs:
+            chosen_p = float(gto_probs.get(user_action, 0.0))
+            best_p = float(max(gto_probs.values()))
+            severity = classify_gto_deviation(chosen_p, best_p)
+        else:
+            severity = classify_ev_loss(ev_loss_bb, ev_loss_pot_pct)
         if severity is None:
             return None
 

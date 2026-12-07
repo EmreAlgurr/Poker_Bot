@@ -135,20 +135,35 @@ export const PokerTable: React.FC<PokerTableProps> = ({
           setLatestActorSeat(null);
           setGameState((prev) => ({
             ...prev,
+            hand_number: res.state.hand_number,
+            dealer_idx: res.state.dealer_idx,
             phase: 'preflop',
             board: [],
             pot: 0,
             winners: [],
             pots: [],
-            seats: prev.seats.map((s) => ({
-              ...s,
-              street_bet: 0,
-              last_action: null,
-              last_action_amount: 0,
-              folded: false,
-              all_in: false,
-              is_turn: false,
-            })),
+            seats: prev.seats.map((s) => {
+              const fresh = res.state.seats.find((ns) => ns.seat_idx === s.seat_idx);
+              return {
+                ...s,
+                hole_cards: fresh
+                  ? fresh.is_human
+                    ? fresh.hole_cards
+                    : fresh.in_hand
+                      ? ['??', '??']
+                      : []
+                  : [],
+                position: fresh?.position ?? s.position,
+                is_dealer: fresh?.is_dealer ?? false,
+                in_hand: fresh?.in_hand ?? s.in_hand,
+                street_bet: 0,
+                last_action: null,
+                last_action_amount: 0,
+                folded: false,
+                all_in: false,
+                is_turn: false,
+              };
+            }),
           }));
         } else if (ev.kind === 'post_blind') {
           setLatestActorSeat(ev.seat);
