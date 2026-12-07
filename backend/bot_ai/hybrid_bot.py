@@ -833,7 +833,7 @@ def decide_action(
     else:
         # Flop / Multiway: Native 6-Max v6 Blueprint (or v3 fallback) + Analytical EV Mini-Solver
         if v6_post_hit is not None:
-            w_mccfr = 0.65 if num_opp == 1 else 0.68
+            w_mccfr = 0.62 if num_opp == 1 else 0.32
         else:
             w_mccfr = profile.mccfr_weight * (1.0 if num_opp == 1 else 0.45)
         blended = {
