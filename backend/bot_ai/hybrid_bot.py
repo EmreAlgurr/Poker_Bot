@@ -821,7 +821,11 @@ def decide_action(
             blunder_cut = best_ev_val - 0.25 * max(float(table.pot), float(table.big_blind))
             for k, ev_val in ev_summary.items():
                 if k != best_ev_key and ev_val < blunder_cut:
+                    pruned = blended[k]
                     blended[k] = 0.0
+                    # If an aggressive raise is pruned, redirect continue mass to call/check (don't inflate fold!)
+                    if k == "raise" and "call" in ev_summary and ev_summary["call"] >= blunder_cut:
+                        blended["call"] += pruned
         best_ev_raise_to = subgame_info["best_raise_to"]
     else:
         # Flop / Multiway: Native 6-Max v6 Blueprint (or v3 fallback) + Analytical EV Mini-Solver
@@ -846,7 +850,10 @@ def decide_action(
             blunder_cut = best_ev_val - 0.25 * max(float(table.pot), float(table.big_blind))
             for k, ev_val in ev_summary.items():
                 if k != best_ev_key and ev_val < blunder_cut:
+                    pruned = blended[k]
                     blended[k] = 0.0
+                    if k == "raise" and "call" in ev_summary and ev_summary["call"] >= blunder_cut:
+                        blended["call"] += pruned
 
     if legal.can_check:
         blended["call"] += blended["fold"]
