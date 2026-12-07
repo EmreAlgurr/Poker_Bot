@@ -88,8 +88,9 @@ public:
         const float* range_p1, // size 1326: player 1 (root opponent)
         int max_iters,
         double target_exploitability_pct,
-        const float* leaf_cfv_p0 = nullptr, // optional 64-bucket neural Turn-continuation CFV (pot-share) for P0
-        const float* leaf_cfv_p1 = nullptr  // optional 64-bucket neural Turn-continuation CFV (pot-share) for P1
+        const float* leaf_cfv_p0 = nullptr, // optional 64-bucket or 1326-combo neural Turn-continuation CFV for P0
+        const float* leaf_cfv_p1 = nullptr, // optional 64-bucket or 1326-combo neural Turn-continuation CFV for P1
+        int leaf_cfv_len = 64               // 64 = 2D bucket oracle, 1326 = exact ReBeL-1326 combo oracle
     ) {
         auto t0 = std::chrono::steady_clock::now();
         SubgameResult res{};
@@ -270,18 +271,24 @@ public:
         turn_runouts_ = &turn_runouts;
         N_ = N;
         use_leaf_oracle_ = (board_len == 3 && leaf_cfv_p0 != nullptr && leaf_cfv_p1 != nullptr);
+        leaf_oracle_is_1326_ = (use_leaf_oracle_ && leaf_cfv_len == 1326);
         combo_buckets_2d_.clear();
         if (use_leaf_oracle_) {
-            BoardMeta bm = compute_board_meta(board, board_len);
-            combo_buckets_2d_.resize(N);
-            for (int i = 0; i < N; ++i) {
-                combo_buckets_2d_[i] = static_cast<uint8_t>(
-                    postflop_bucket_2d_64(combos[i].c1, combos[i].c2, board, bm)
-                );
-            }
-            for (int b = 0; b < 64; ++b) {
-                leaf_cfv_p0_[b] = leaf_cfv_p0[b];
-                leaf_cfv_p1_[b] = leaf_cfv_p1[b];
+            if (leaf_oracle_is_1326_) {
+                leaf_cfv_p0_1326_.assign(leaf_cfv_p0, leaf_cfv_p0 + 1326);
+                leaf_cfv_p1_1326_.assign(leaf_cfv_p1, leaf_cfv_p1 + 1326);
+            } else {
+                BoardMeta bm = compute_board_meta(board, board_len);
+                combo_buckets_2d_.resize(N);
+                for (int i = 0; i < N; ++i) {
+                    combo_buckets_2d_[i] = static_cast<uint8_t>(
+                        postflop_bucket_2d_64(combos[i].c1, combos[i].c2, board, bm)
+                    );
+                }
+                for (int b = 0; b < 64; ++b) {
+                    leaf_cfv_p0_[b] = leaf_cfv_p0[b];
+                    leaf_cfv_p1_[b] = leaf_cfv_p1[b];
+                }
             }
         }
         nodes_.clear();
@@ -563,6 +570,134 @@ public:
         return true;
     }
 
+    // ReBeL-1326: Solve a Turn subgame (board_len == 4) and return exact 1,326-combo Nash CFVs (ZERO bucket loss!)
+    bool solve_turn_cfv_1326(
+        const int* board,
+        double pot,
+        double eff_stack,
+        const float* range_p0,
+        const float* range_p1,
+        int max_iters,
+        float* out_cfv_1326,
+        float* out_mask_1326
+    ) {
+        for (int i = 0; i < 1326; ++i) {
+            out_cfv_1326[i] = 0.5f;
+            out_mask_1326[i] = 0.0f;
+        }
+        if (pot <= 0.0) pot = 10.0;
+        bool on_board[52] = {false};
+        for (int i = 0; i < 4; ++i) on_board[board[i]] = true;
+
+        std::vector<Combo> combos;
+        combos.reserve(400);
+        std::vector<double> prior0, prior1;
+        prior0.reserve(400);
+        prior1.reserve(400);
+
+        int idx = 0;
+        for (int c1 = 0; c1 < 51; ++c1) {
+            for (int c2 = c1 + 1; c2 < 52; ++c2, ++idx) {
+                if (on_board[c1] || on_board[c2]) continue;
+                float w0 = std::max(0.0f, range_p0[idx]);
+                float w1 = std::max(0.0f, range_p1[idx]);
+                if (w0 < 1e-4f && w1 < 1e-4f) continue;
+                Combo cb{};
+                cb.c1 = static_cast<uint8_t>(c1);
+                cb.c2 = static_cast<uint8_t>(c2);
+                cb.full_idx = static_cast<uint16_t>(idx);
+                combos.push_back(cb);
+                prior0.push_back(static_cast<double>(w0));
+                prior1.push_back(static_cast<double>(w1));
+            }
+        }
+        int N = static_cast<int>(combos.size());
+        if (N < 8) return false;
+
+        double s0 = 0.0, s1 = 0.0;
+        for (int i = 0; i < N; ++i) { s0 += prior0[i]; s1 += prior1[i]; }
+        if (s0 <= 1e-9 || s1 <= 1e-9) return false;
+        for (int i = 0; i < N; ++i) { prior0[i] /= s0; prior1[i] /= s1; }
+
+        std::vector<RunoutOrder> turn_runouts;
+        turn_runouts.reserve(48);
+        for (int rc = 0; rc < 52; ++rc) {
+            if (on_board[rc]) continue;
+            RunoutOrder ro;
+            ro.card_a = static_cast<uint8_t>(rc);
+            ro.card_b = 255;
+            std::vector<std::pair<uint32_t, int>> tmp;
+            tmp.reserve(N);
+            for (int i = 0; i < N; ++i) {
+                if (combos[i].c1 == rc || combos[i].c2 == rc) continue;
+                int cards[7] = {combos[i].c1, combos[i].c2, board[0], board[1], board[2], board[3], rc};
+                tmp.emplace_back(evaluate_cards(cards, 7), i);
+            }
+            std::sort(tmp.begin(), tmp.end(), [](const auto& a, const auto& b) {
+                return a.first < b.first;
+            });
+            ro.sorted_evals.reserve(tmp.size());
+            ro.sorted_local_ids.reserve(tmp.size());
+            for (const auto& kv : tmp) {
+                ro.sorted_evals.push_back(kv.first);
+                ro.sorted_local_ids.push_back(kv.second);
+            }
+            turn_runouts.push_back(std::move(ro));
+        }
+
+        pot0_ = pot;
+        eff_stack_ = eff_stack;
+        runout_denom_ = 44.0;
+        board_len_ = 4;
+        N_ = N;
+        combos_ = &combos;
+        turn_runouts_ = &turn_runouts;
+        use_leaf_oracle_ = false;
+        leaf_oracle_is_1326_ = false;
+        nodes_.clear();
+
+        int min_r = std::max(10, static_cast<int>(pot * 0.33));
+        int root_id = build_tree(0, 0.0, 0.0, 0.0, eff_stack, eff_stack, 0, false, min_r);
+        for (auto& nd : nodes_) {
+            if (!nd.is_terminal) {
+                size_t sz = static_cast<size_t>(N) * nd.children.size();
+                nd.regret_sum.assign(sz, 0.0f);
+                nd.strategy_sum.assign(sz, 0.0f);
+            }
+        }
+
+        std::vector<double> ev_buf(N, 0.0);
+        for (int t = 1; t <= max_iters; ++t) {
+            double tf = static_cast<double>(t);
+            double t15 = std::pow(tf, 1.5);
+            double pos_disc = t15 / (t15 + 1.0);
+            double strat_w = std::pow(tf / (tf + 1.0), 2.0);
+            cfr_traverse(root_id, 0, prior0, prior1, pos_disc, strat_w, ev_buf);
+            cfr_traverse(root_id, 1, prior0, prior1, pos_disc, strat_w, ev_buf);
+        }
+
+        std::vector<double> ev0(N, 0.0);
+        eval_avg_strategy(root_id, 0, prior1, ev0);
+
+        double card_p1[52] = {0.0};
+        for (int j = 0; j < N; ++j) {
+            card_p1[combos[j].c1] += prior1[j];
+            card_p1[combos[j].c2] += prior1[j];
+        }
+
+        for (int i = 0; i < N; ++i) {
+            if (prior0[i] <= 1e-6) continue;
+            double valid_opp = 1.0 - card_p1[combos[i].c1] - card_p1[combos[i].c2] + prior1[i];
+            if (valid_opp <= 1e-6) continue;
+            double ev_share = ev0[i] / (valid_opp * pot0_);
+            ev_share = std::max(-0.5, std::min(1.5, ev_share));
+            int fidx = combos[i].full_idx;
+            out_cfv_1326[fidx] = static_cast<float>(ev_share);
+            out_mask_1326[fidx] = 1.0f;
+        }
+        return true;
+    }
+
 private:
     double pot0_ = 1.0;
     double eff_stack_ = 1000.0;
@@ -570,8 +705,11 @@ private:
     int board_len_ = 5;
     int N_ = 0;
     bool use_leaf_oracle_ = false;
+    bool leaf_oracle_is_1326_ = false;
     float leaf_cfv_p0_[64] = {0.5f};
     float leaf_cfv_p1_[64] = {0.5f};
+    std::vector<float> leaf_cfv_p0_1326_;
+    std::vector<float> leaf_cfv_p1_1326_;
     std::vector<uint8_t> combo_buckets_2d_;
     const std::vector<Combo>* combos_ = nullptr;
     const std::vector<RunoutOrder>* turn_runouts_ = nullptr;
@@ -906,12 +1044,16 @@ private:
                 card_opp[combos[j].c1] += r;
                 card_opp[combos[j].c2] += r;
             }
-            const float* cfv_arr = (traverser == 0) ? leaf_cfv_p0_ : leaf_cfv_p1_;
+            const float* cfv_arr = leaf_oracle_is_1326_
+                ? ((traverser == 0) ? leaf_cfv_p0_1326_.data() : leaf_cfv_p1_1326_.data())
+                : ((traverser == 0) ? leaf_cfv_p0_ : leaf_cfv_p1_);
             double total_pot = pot0_ + nd.inv0 + nd.inv1;
             for (int i = 0; i < N_; ++i) {
                 double valid_opp = total_opp - card_opp[combos[i].c1] - card_opp[combos[i].c2] + opp_reach[i];
                 if (valid_opp < 0.0) valid_opp = 0.0;
-                double share = static_cast<double>(cfv_arr[combo_buckets_2d_[i]]);
+                double share = leaf_oracle_is_1326_
+                    ? static_cast<double>(cfv_arr[combos[i].full_idx])
+                    : static_cast<double>(cfv_arr[combo_buckets_2d_[i]]);
                 double neural_ev = (total_pot * share - my_inv) * valid_opp;
                 out_ev[i] = 0.65 * neural_ev + 0.35 * out_ev[i];
             }

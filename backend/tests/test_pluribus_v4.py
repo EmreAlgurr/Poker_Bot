@@ -92,5 +92,49 @@ def test_pluribus_status_endpoint():
     assert resp.status_code == 200
     data = resp.json()
     assert data["cpp_v4_available"] is True
+    assert data["cpp_v5_available"] is True
     assert "v4_blueprint" in data
+    assert "v5_6max_blueprint" in data
     assert "neural_cfv" in data
+    assert "rebel_1326" in data
+
+
+def test_v5_6max_and_rebel_1326_depth_limited_flop():
+    from bot_ai.cpp_bridge import cpp_solve_flop_depth_limited_1326, is_cpp_v5_available
+    from neural.rebel_net import get_rebel_1326_status, is_rebel_1326_ready, predict_rebel_1326_flop_cfv
+
+    assert is_cpp_v5_available()
+    st = get_rebel_1326_status()
+    assert st["torch_available"] is True
+
+    board = [str_to_card("As"), str_to_card("Kd"), str_to_card("7s")]
+    hero = [str_to_card("Qs"), str_to_card("Js")]
+    r_uniform = [1.0] * 1326
+
+    if is_rebel_1326_ready():
+        pair = predict_rebel_1326_flop_cfv(board, 100.0, 900.0, True, r_uniform, r_uniform)
+        assert pair is not None
+        p0, p1 = pair
+        assert len(p0) == 1326 and len(p1) == 1326
+    else:
+        p0 = [0.5] * 1326
+        p1 = [0.5] * 1326
+
+    res = cpp_solve_flop_depth_limited_1326(
+        board=board,
+        hero_cards=hero,
+        hero_is_oop=False,
+        pot=100.0,
+        eff_stack=900.0,
+        to_call=0.0,
+        hero_street_bet=0,
+        min_raise_add=33,
+        hero_range_1326=r_uniform,
+        opp_range_1326=r_uniform,
+        leaf_cfv_p0_1326=p0,
+        leaf_cfv_p1_1326=p1,
+        max_iters=30,
+        target_exploitability_pct=0.5,
+    )
+    assert res is not None
+    assert abs(sum(res["probs"].values()) - 1.0) < 0.02

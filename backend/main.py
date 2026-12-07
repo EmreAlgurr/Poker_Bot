@@ -32,9 +32,12 @@ from bot_ai.cpp_bridge import (
     cpp_mccfr_train,
     cpp_status,
     get_v4_blueprint_stats,
+    get_v5_6max_stats,
     is_cpp_available,
     is_cpp_v4_available,
+    is_cpp_v5_available,
 )
+from neural.rebel_net import get_rebel_1326_status
 from neural.value_net import get_neural_cfv_status
 from bot_ai.hybrid_bot import decide_action
 from bot_ai.mccfr import BlueprintLookup, MCCFRTrainer
@@ -92,6 +95,7 @@ class GameSession:
         self.bot_thoughts: List[Dict[str, Any]] = []
         self.last_hand_analysis: Optional[Dict[str, Any]] = None
         self.hand_finalized = False
+        self.think_mode: str = "standard"  # "standard" (<0.1s) | "pro_deep" (1-2s tournament mode)
 
     def reset_hand_logs(self) -> None:
         self.hero_decisions = []
@@ -311,6 +315,7 @@ def _advance_bots(session: GameSession) -> List[Dict[str, Any]]:
             profile_key=seat.profile,
             opponent_models=session.opponent_models,
             blueprint=blueprint,
+            think_mode=session.think_mode,
         )
         thought_record = {
             "seat_idx": actor_idx,
@@ -831,10 +836,24 @@ def solver_status() -> Dict[str, Any]:
     return get_deep_solver_status()
 
 
+class ThinkModeRequest(BaseModel):
+    think_mode: str = Field(default="standard", pattern="^(standard|pro_deep)$")
+
+
+@app.post("/api/game/{game_id}/think-mode")
+def set_think_mode(game_id: str, req: ThinkModeRequest) -> Dict[str, Any]:
+    session = _get_session(game_id)
+    session.think_mode = req.think_mode
+    return {"game_id": game_id, "think_mode": session.think_mode}
+
+
 @app.get("/api/pluribus/status")
 def pluribus_status() -> Dict[str, Any]:
     return {
         "cpp_v4_available": is_cpp_v4_available(),
+        "cpp_v5_available": is_cpp_v5_available(),
         "v4_blueprint": get_v4_blueprint_stats(),
+        "v5_6max_blueprint": get_v5_6max_stats(),
         "neural_cfv": get_neural_cfv_status(),
+        "rebel_1326": get_rebel_1326_status(),
     }

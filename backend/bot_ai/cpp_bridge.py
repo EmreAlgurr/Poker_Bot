@@ -239,6 +239,86 @@ class _CppEngine:
                 ]
                 lib.cpp_generate_turn_cfv_dataset.restype = ctypes.c_int
 
+            if self.version >= 5:
+                lib.cpp_v5_6max_train.argtypes = [
+                    ctypes.c_char_p,
+                    ctypes.c_int64,
+                    ctypes.c_int,
+                    ctypes.c_uint64,
+                    ctypes.c_int,
+                    ctypes.POINTER(CMCCFRTrainStats),
+                ]
+                lib.cpp_v5_6max_train.restype = ctypes.c_int
+
+                lib.cpp_v5_6max_load.argtypes = [
+                    ctypes.c_char_p,
+                    ctypes.POINTER(CMCCFRTrainStats),
+                ]
+                lib.cpp_v5_6max_load.restype = ctypes.c_int
+
+                lib.cpp_v5_6max_query.argtypes = [
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_uint32,
+                    ctypes.c_uint32,
+                    ctypes.c_int,
+                    ctypes.POINTER(CV4QueryResult),
+                ]
+                lib.cpp_v5_6max_query.restype = None
+
+                lib.cpp_solve_flop_depth_limited_1326.argtypes = [
+                    ctypes.POINTER(ctypes.c_int),
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_double,
+                    ctypes.c_double,
+                    ctypes.c_double,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.c_int,
+                    ctypes.c_double,
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(CSubgameResult),
+                ]
+                lib.cpp_solve_flop_depth_limited_1326.restype = None
+
+                lib.cpp_encode_rebel_1326_features.argtypes = [
+                    ctypes.POINTER(ctypes.c_int),
+                    ctypes.c_int,
+                    ctypes.c_double,
+                    ctypes.c_double,
+                    ctypes.c_int,
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(ctypes.c_float),
+                ]
+                lib.cpp_encode_rebel_1326_features.restype = None
+
+                lib.cpp_solve_rebel_1326_batch.argtypes = [
+                    ctypes.c_int,
+                    ctypes.POINTER(ctypes.c_int),
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(ctypes.c_float),
+                ]
+                lib.cpp_solve_rebel_1326_batch.restype = ctypes.c_int
+
             self.lib = lib
             self.available = True
             self.error = None
@@ -701,6 +781,279 @@ def cpp_generate_turn_cfv_dataset(
         int(dcfr_iters),
         int(num_threads),
         int(seed) & 0xFFFFFFFFFFFFFFFF,
+        X.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+        Y.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+        M.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+    )
+    return X, Y, M, int(ok_count)
+
+
+# ======================= v5 NATIVE 6-MAX PLURIBUS & ReBeL-1326 WRAPPERS =======================
+
+_V5_6MAX_CKPT_DEFAULT = os.path.join(_BACKEND_DIR, "data", "cpp_mccfr_6max_v5.bin")
+_V5_6MAX_LOADED = False
+_V5_6MAX_STATS: Dict[str, Any] = {"loaded": False, "total_iterations": 0, "infosets": 0, "avg_regret": 0.0}
+
+
+def is_cpp_v5_available() -> bool:
+    return _ENGINE.available and _ENGINE.version >= 5
+
+
+def cpp_v5_6max_load(checkpoint_path: str = _V5_6MAX_CKPT_DEFAULT) -> Dict[str, Any]:
+    global _V5_6MAX_LOADED, _V5_6MAX_STATS
+    if not is_cpp_v5_available() or _ENGINE.lib is None or not os.path.isfile(checkpoint_path):
+        return dict(_V5_6MAX_STATS)
+    out = CMCCFRTrainStats()
+    ok = _ENGINE.lib.cpp_v5_6max_load(checkpoint_path.encode("utf-8"), ctypes.byref(out))
+    if ok:
+        _V5_6MAX_LOADED = True
+        _V5_6MAX_STATS = {
+            "loaded": True,
+            "total_iterations": int(out.total_iterations),
+            "infosets": int(out.infosets),
+            "avg_regret": round(float(out.avg_regret), 6),
+            "strategy_delta": round(float(out.strategy_delta), 6),
+        }
+    return dict(_V5_6MAX_STATS)
+
+
+def ensure_v5_6max_loaded() -> bool:
+    if _V5_6MAX_LOADED:
+        return True
+    if os.path.isfile(_V5_6MAX_CKPT_DEFAULT):
+        cpp_v5_6max_load(_V5_6MAX_CKPT_DEFAULT)
+    return _V5_6MAX_LOADED
+
+
+def get_v5_6max_stats() -> Dict[str, Any]:
+    ensure_v5_6max_loaded()
+    return dict(_V5_6MAX_STATS)
+
+
+def cpp_v5_6max_train(
+    iterations: int,
+    checkpoint_path: str = _V5_6MAX_CKPT_DEFAULT,
+    num_threads: int = 14,
+    seed: int = 42,
+    reset_from_scratch: bool = False,
+) -> Dict[str, Any]:
+    global _V5_6MAX_LOADED, _V5_6MAX_STATS
+    if not is_cpp_v5_available() or _ENGINE.lib is None:
+        raise RuntimeError("C++ v5 6-Max engine unavailable")
+    os.makedirs(os.path.dirname(checkpoint_path), exist_ok=True)
+    out = CMCCFRTrainStats()
+    ok = _ENGINE.lib.cpp_v5_6max_train(
+        checkpoint_path.encode("utf-8"),
+        int(iterations),
+        int(num_threads),
+        int(seed) & 0xFFFFFFFFFFFFFFFF,
+        1 if reset_from_scratch else 0,
+        ctypes.byref(out),
+    )
+    if not ok:
+        raise RuntimeError("C++ v5 6-Max MCCFR training failed to save checkpoint")
+    _V5_6MAX_LOADED = True
+    _V5_6MAX_STATS = {
+        "loaded": True,
+        "total_iterations": int(out.total_iterations),
+        "iterations_added": int(out.iterations_added),
+        "infosets": int(out.infosets),
+        "avg_regret": round(float(out.avg_regret), 6),
+        "strategy_delta": round(float(out.strategy_delta), 6),
+        "elapsed_seconds": round(float(out.elapsed_seconds), 2),
+        "threads_used": int(out.threads_used),
+    }
+    return dict(_V5_6MAX_STATS)
+
+
+def cpp_v5_6max_query(
+    street: int,
+    pos: int,
+    active_bucket: int,
+    bucket: int,
+    tex: int,
+    spr_bucket: int,
+    pot_type: int,
+    legal_mask: int,
+    hist_packed: int,
+    hist_len: int,
+) -> Optional[Dict[str, Any]]:
+    if not is_cpp_v5_available() or _ENGINE.lib is None or not ensure_v5_6max_loaded():
+        return None
+    out = CV4QueryResult()
+    _ENGINE.lib.cpp_v5_6max_query(
+        int(street),
+        int(pos),
+        int(active_bucket),
+        int(bucket),
+        int(tex),
+        int(spr_bucket),
+        int(pot_type),
+        int(legal_mask) & 31,
+        int(hist_packed) & 0xFFF,
+        int(hist_len),
+        ctypes.byref(out),
+    )
+    if out.found == 0:
+        return None
+    return {
+        "found": int(out.found),
+        "probs": {
+            "fold": float(out.prob_f),
+            "call": float(out.prob_c),
+            "raise": float(out.prob_raise_total),
+        },
+        "sizing_probs": {
+            "small": float(out.prob_m),
+            "large": float(out.prob_l),
+            "overbet": float(out.prob_a),
+        },
+        "best_action": int(out.best_action),
+    }
+
+
+def cpp_solve_flop_depth_limited_1326(
+    board: Sequence[int],
+    hero_cards: Sequence[int],
+    hero_is_oop: bool,
+    pot: float,
+    eff_stack: float,
+    to_call: float,
+    hero_street_bet: int,
+    min_raise_add: int,
+    hero_range_1326: Sequence[float],
+    opp_range_1326: Sequence[float],
+    leaf_cfv_p0_1326: Sequence[float],
+    leaf_cfv_p1_1326: Sequence[float],
+    max_iters: int = 55,
+    target_exploitability_pct: float = 0.25,
+) -> Optional[Dict[str, Any]]:
+    """Depth-Limited Flop DCFR Subgame Solver powered by exact 1,326-combo ReBeL Neural Leaf Oracle."""
+    if not is_cpp_v5_available() or _ENGINE.lib is None or len(board) != 3 or len(hero_cards) != 2:
+        return None
+
+    b_arr = (ctypes.c_int * 3)(*board)
+    r0_arr = (ctypes.c_float * 1326)(*hero_range_1326)
+    r1_arr = (ctypes.c_float * 1326)(*opp_range_1326)
+    cfv0_arr = (ctypes.c_float * 1326)(*leaf_cfv_p0_1326)
+    cfv1_arr = (ctypes.c_float * 1326)(*leaf_cfv_p1_1326)
+    out = CSubgameResult()
+
+    _ENGINE.lib.cpp_solve_flop_depth_limited_1326(
+        b_arr,
+        3,
+        int(hero_cards[0]),
+        int(hero_cards[1]),
+        1 if hero_is_oop else 0,
+        float(pot),
+        float(eff_stack),
+        float(to_call),
+        int(hero_street_bet),
+        int(max(1, min_raise_add)),
+        r0_arr,
+        r1_arr,
+        int(max_iters),
+        float(target_exploitability_pct),
+        cfv0_arr,
+        cfv1_arr,
+        ctypes.byref(out),
+    )
+    if not out.valid:
+        return None
+
+    type_names = {0: "fold", 1: "check" if to_call <= 0 else "call", 2: "bet" if to_call <= 0 else "raise", 3: "all_in"}
+    actions = [
+        {
+            "type": type_names.get(int(out.action_types[i]), "call"),
+            "added": int(out.action_amounts[i]),
+            "prob": round(float(out.action_probs[i]), 4),
+            "ev": round(float(out.action_evs[i]), 2),
+        }
+        for i in range(out.num_actions)
+    ]
+    return {
+        "probs": {
+            "fold": float(out.prob_fold),
+            "call": float(out.prob_call),
+            "raise": float(out.prob_raise),
+        },
+        "ev_fold": round(float(out.ev_fold), 2),
+        "ev_call": round(float(out.ev_call), 2),
+        "ev_raise": round(float(out.ev_raise), 2),
+        "best_raise_to": int(out.best_raise_to),
+        "exploitability_pct": round(float(out.exploitability_pct), 3),
+        "iterations": int(out.iterations),
+        "active_combos": int(out.active_combos),
+        "elapsed_ms": round(float(out.elapsed_ms), 2),
+        "actions": actions,
+    }
+
+
+def cpp_encode_rebel_1326_features(
+    board: Sequence[int],
+    pot: float,
+    eff_stack: float,
+    hero_is_ip: bool,
+    range_p0_1326: Sequence[float],
+    range_p1_1326: Sequence[float],
+):
+    """Encode exact 2,712-float ReBeL-1326 feature vector (ZERO bucket compression)."""
+    import numpy as np
+
+    if not is_cpp_v5_available() or _ENGINE.lib is None:
+        raise RuntimeError("C++ v5 engine unavailable")
+    b_arr = (ctypes.c_int * len(board))(*board)
+    r0_arr = (ctypes.c_float * 1326)(*range_p0_1326)
+    r1_arr = (ctypes.c_float * 1326)(*range_p1_1326)
+    out = np.zeros(2712, dtype=np.float32)
+    _ENGINE.lib.cpp_encode_rebel_1326_features(
+        b_arr,
+        len(board),
+        float(pot),
+        float(eff_stack),
+        1 if hero_is_ip else 0,
+        r0_arr,
+        r1_arr,
+        out.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+    )
+    return out
+
+
+def cpp_solve_rebel_1326_batch(
+    boards_4,
+    pots,
+    eff_stacks,
+    ranges_p0,
+    ranges_p1,
+    dcfr_iters: int = 40,
+    num_threads: int = 14,
+):
+    """Solve N real self-play Turn belief states with exact 1,326-combo DCFR on 14 CPU cores."""
+    import numpy as np
+
+    if not is_cpp_v5_available() or _ENGINE.lib is None:
+        raise RuntimeError("C++ v5 engine unavailable")
+
+    b_arr = np.ascontiguousarray(boards_4, dtype=np.int32)
+    p_arr = np.ascontiguousarray(pots, dtype=np.float32)
+    e_arr = np.ascontiguousarray(eff_stacks, dtype=np.float32)
+    r0_arr = np.ascontiguousarray(ranges_p0, dtype=np.float32)
+    r1_arr = np.ascontiguousarray(ranges_p1, dtype=np.float32)
+    n = int(b_arr.shape[0])
+
+    X = np.zeros((n, 2712), dtype=np.float32)
+    Y = np.zeros((n, 1326), dtype=np.float32)
+    M = np.zeros((n, 1326), dtype=np.float32)
+
+    ok_count = _ENGINE.lib.cpp_solve_rebel_1326_batch(
+        n,
+        b_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_int)),
+        p_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+        e_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+        r0_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+        r1_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+        int(dcfr_iters),
+        int(num_threads),
         X.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
         Y.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
         M.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),

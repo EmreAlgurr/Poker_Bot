@@ -19,6 +19,9 @@ backend/data/*.tmp
 backend/data/cpp_mccfr_v4.bin
 backend/data/cfv_dataset.npz
 backend/data/cfv_value_net.pt
+backend/data/cpp_mccfr_6max_v5.bin
+backend/data/rebel_1326_buffer.npz
+backend/data/rebel_1326_net.pt
 *.dll.old
 
 # Env & OS

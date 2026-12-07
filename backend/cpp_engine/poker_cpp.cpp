@@ -1,6 +1,7 @@
 #include "eval.hpp"
 #include "mccfr_engine.hpp"
 #include "mccfr_v4.hpp"
+#include "mccfr_6max_v5.hpp"
 #include "subgame_solver.hpp"
 
 #include <cstdint>
@@ -15,7 +16,7 @@
 extern "C" {
 
 EXPORT int cpp_version() {
-    return 4;
+    return 5;
 }
 
 EXPORT uint32_t cpp_evaluate_cards(const int* cards, int n) {
@@ -459,6 +460,222 @@ EXPORT int cpp_generate_turn_cfv_dataset(
 
             encode_cfv_features_impl(board, 4, pot, eff_stack, 0, r0, r1, x_ptr);
             if (solver.solve_turn_cfv_64(board, pot, eff_stack, r0, r1, dcfr_iters, y_ptr, m_ptr)) {
+                ++ok_count;
+            }
+        }
+    }
+    return ok_count;
+}
+
+// ======================= v5 NATIVE 6-MAX PLURIBUS & ReBeL-1326 EXPORTS =======================
+
+EXPORT int cpp_v5_6max_train(
+    const char* checkpoint_path,
+    int64_t iterations,
+    int num_threads,
+    uint64_t seed,
+    int reset_from_scratch,
+    poker_cpp::V4TrainStats* out_stats
+) {
+    std::lock_guard<std::mutex> lock(poker_cpp::global_v5_6max_mutex());
+    auto& trainer = poker_cpp::global_v5_6max_store();
+    if (reset_from_scratch) {
+        trainer.nodes.clear();
+        trainer.total_iterations = 0;
+        trainer.avg_regret = 0.0;
+        trainer.strategy_delta = 0.0;
+    } else if (trainer.nodes.empty() && checkpoint_path && checkpoint_path[0] != '\0') {
+        trainer.load_checkpoint(checkpoint_path);
+    }
+    auto st = trainer.train_parallel(iterations, num_threads, seed);
+    bool ok = true;
+    if (checkpoint_path && checkpoint_path[0] != '\0') {
+        ok = trainer.save_checkpoint(checkpoint_path);
+    }
+    if (out_stats) *out_stats = st;
+    return ok ? 1 : 0;
+}
+
+EXPORT int cpp_v5_6max_load(
+    const char* checkpoint_path,
+    poker_cpp::V4TrainStats* out_stats
+) {
+    std::lock_guard<std::mutex> lock(poker_cpp::global_v5_6max_mutex());
+    auto& trainer = poker_cpp::global_v5_6max_store();
+    bool ok = (checkpoint_path && checkpoint_path[0] != '\0')
+        ? trainer.load_checkpoint(checkpoint_path)
+        : false;
+    if (out_stats) {
+        out_stats->total_iterations = trainer.total_iterations;
+        out_stats->iterations_added = 0;
+        out_stats->infosets = static_cast<int>(trainer.nodes.size());
+        out_stats->avg_regret = trainer.avg_regret;
+        out_stats->strategy_delta = trainer.strategy_delta;
+        out_stats->elapsed_seconds = 0.0;
+        out_stats->threads_used = 1;
+    }
+    return ok ? 1 : 0;
+}
+
+EXPORT void cpp_v5_6max_query(
+    int street,
+    int pos,
+    int active_bucket,
+    int bucket,
+    int tex,
+    int spr_bucket,
+    int pot_type,
+    uint32_t legal_mask,
+    uint32_t hist_packed,
+    int hist_len,
+    poker_cpp::V4QueryResult* out_res
+) {
+    std::lock_guard<std::mutex> lock(poker_cpp::global_v5_6max_mutex());
+    const auto& trainer = poker_cpp::global_v5_6max_store();
+    *out_res = trainer.query(
+        street, pos, active_bucket, bucket, tex, spr_bucket, pot_type,
+        legal_mask, hist_packed, hist_len
+    );
+}
+
+EXPORT void cpp_solve_flop_depth_limited_1326(
+    const int* board,
+    int board_len,
+    int hero_c1,
+    int hero_c2,
+    int hero_is_oop,
+    double pot,
+    double eff_stack,
+    double to_call,
+    int hero_street_bet,
+    int min_raise_add,
+    const float* range_p0,
+    const float* range_p1,
+    int max_iters,
+    double target_exploitability_pct,
+    const float* leaf_cfv_p0_1326,
+    const float* leaf_cfv_p1_1326,
+    poker_cpp::SubgameResult* out_result
+) {
+    poker_cpp::PostflopSubgameSolver solver;
+    *out_result = solver.solve(
+        board, board_len, hero_c1, hero_c2, hero_is_oop,
+        pot, eff_stack, to_call, hero_street_bet, min_raise_add,
+        range_p0, range_p1, max_iters, target_exploitability_pct,
+        leaf_cfv_p0_1326, leaf_cfv_p1_1326, 1326
+    );
+}
+
+// ReBeL-1326 exact 2,712-float feature encoder (ZERO bucket compression!):
+// [0..51]     : 52-dim board one-hot
+// [52..59]    : 8 scalar state/texture/SPR/pot/IP features
+// [60..1385]  : 1,326-dim normalized P0 exact combo belief range
+// [1386..2711]: 1,326-dim normalized P1 exact combo belief range
+static inline void encode_rebel_1326_features_impl(
+    const int* board,
+    int board_len,
+    double pot,
+    double eff_stack,
+    int hero_is_ip,
+    const float* range_p0,
+    const float* range_p1,
+    float* out_x
+) {
+    std::memset(out_x, 0, sizeof(float) * 2712);
+    bool on_board[52] = {false};
+    for (int i = 0; i < board_len; ++i) {
+        if (board[i] >= 0 && board[i] < 52) {
+            out_x[board[i]] = 1.0f;
+            on_board[board[i]] = true;
+        }
+    }
+    auto bm = poker_cpp::compute_board_meta(board, board_len);
+    double spr = (pot > 0.0) ? (eff_stack / pot) : 10.0;
+    out_x[52] = static_cast<float>(board_len) / 5.0f;
+    out_x[53] = static_cast<float>(std::log(1.0 + std::max(0.0, pot) / 10.0) / 5.0);
+    out_x[54] = static_cast<float>(std::log(1.0 + std::max(0.0, spr)) / 3.0);
+    out_x[55] = static_cast<float>(bm.tex_bucket) / 3.0f;
+    out_x[56] = bm.paired ? 1.0f : 0.0f;
+    out_x[57] = static_cast<float>(bm.max_suit) / 4.0f;
+    out_x[58] = static_cast<float>(bm.top_rank) / 12.0f;
+    out_x[59] = hero_is_ip ? 1.0f : 0.0f;
+
+    float s0 = 0.0f, s1 = 0.0f;
+    int idx = 0;
+    for (int c1 = 0; c1 < 51; ++c1) {
+        for (int c2 = c1 + 1; c2 < 52; ++c2, ++idx) {
+            if (on_board[c1] || on_board[c2]) continue;
+            float w0 = range_p0 ? std::max(0.0f, range_p0[idx]) : 1.0f;
+            float w1 = range_p1 ? std::max(0.0f, range_p1[idx]) : 1.0f;
+            out_x[60 + idx] = w0;
+            out_x[1386 + idx] = w1;
+            s0 += w0;
+            s1 += w1;
+        }
+    }
+    if (s0 > 1e-6f) {
+        float inv = 1.0f / s0;
+        for (int i = 0; i < 1326; ++i) out_x[60 + i] *= inv;
+    }
+    if (s1 > 1e-6f) {
+        float inv = 1.0f / s1;
+        for (int i = 0; i < 1326; ++i) out_x[1386 + i] *= inv;
+    }
+}
+
+EXPORT void cpp_encode_rebel_1326_features(
+    const int* board,
+    int board_len,
+    double pot,
+    double eff_stack,
+    int hero_is_ip,
+    const float* range_p0,
+    const float* range_p1,
+    float* out_x
+) {
+    encode_rebel_1326_features_impl(board, board_len, pot, eff_stack, hero_is_ip, range_p0, range_p1, out_x);
+}
+
+// 14-Core OpenMP ReBeL Self-Play Turn DCFR Batch Solver:
+// Takes N real self-play Turn belief states collected from 6-Max/HU self-play,
+// solves exact 1,326-combo 48-river-runout Turn DCFR on all 14 cores,
+// and fills X_out[N*2712], Y_out[N*1326], M_out[N*1326] directly for RTX 4060 PyTorch training!
+EXPORT int cpp_solve_rebel_1326_batch(
+    int num_samples,
+    const int* boards_4,       // size num_samples * 4
+    const float* pots,         // size num_samples
+    const float* eff_stacks,   // size num_samples
+    const float* ranges_p0,    // size num_samples * 1326
+    const float* ranges_p1,    // size num_samples * 1326
+    int dcfr_iters,
+    int num_threads,
+    float* X_out,              // size num_samples * 2712
+    float* Y_out,              // size num_samples * 1326
+    float* M_out               // size num_samples * 1326
+) {
+    if (num_samples <= 0) return 0;
+    if (dcfr_iters <= 0) dcfr_iters = 40;
+    if (num_threads <= 0) num_threads = std::max(1, omp_get_max_threads() - 2);
+    num_threads = std::min(num_threads, 32);
+
+    int ok_count = 0;
+    #pragma omp parallel num_threads(num_threads) reduction(+:ok_count)
+    {
+        poker_cpp::PostflopSubgameSolver solver;
+        #pragma omp for schedule(dynamic, 2)
+        for (int s = 0; s < num_samples; ++s) {
+            const int* b4 = boards_4 + static_cast<size_t>(s) * 4;
+            double pot = static_cast<double>(pots[s]);
+            double eff = static_cast<double>(eff_stacks[s]);
+            const float* r0 = ranges_p0 + static_cast<size_t>(s) * 1326;
+            const float* r1 = ranges_p1 + static_cast<size_t>(s) * 1326;
+
+            float* x_ptr = X_out + static_cast<size_t>(s) * 2712;
+            float* y_ptr = Y_out + static_cast<size_t>(s) * 1326;
+            float* m_ptr = M_out + static_cast<size_t>(s) * 1326;
+
+            encode_rebel_1326_features_impl(b4, 4, pot, eff, 0, r0, r1, x_ptr);
+            if (solver.solve_turn_cfv_1326(b4, pot, eff, r0, r1, dcfr_iters, y_ptr, m_ptr)) {
                 ++ok_count;
             }
         }
