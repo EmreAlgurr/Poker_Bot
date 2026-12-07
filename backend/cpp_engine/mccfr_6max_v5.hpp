@@ -172,30 +172,44 @@ public:
                 run_worker_iters(lmap, my_iters, base_iter + my_start, rng);
             }
 
-            // Pluribus-style Linear/DCFR regret discounting on global merge
-            if (total_iterations > 0) {
-                for (auto& kv : nodes) {
-                    for (int a = 0; a < kv.second.n_acts; ++a) {
-                        kv.second.regret_sum[a] *= 0.90f;
-                    }
+            // Merge thread-local tables cleanly:
+            // Each worker started from global regrets, so averaging across workers gives
+            // exact parallel regret accumulation without doubling!
+            for (auto& kv : nodes) {
+                for (int a = 0; a < kv.second.n_acts; ++a) {
+                    kv.second.regret_sum[a] = 0.0f;
                 }
             }
 
+            float inv_t = 1.0f / static_cast<float>(num_threads);
             for (int tid = 0; tid < num_threads; ++tid) {
                 for (const auto& kv : locals[tid]) {
                     auto it = nodes.find(kv.first);
                     if (it == nodes.end()) {
-                        nodes.emplace(kv.first, kv.second);
+                        CFRNodeV4 ins = kv.second;
+                        for (int a = 0; a < ins.n_acts; ++a) {
+                            ins.regret_sum[a] = std::max(0.0f, ins.regret_sum[a] * inv_t);
+                        }
+                        nodes.emplace(kv.first, ins);
                     } else {
                         CFRNodeV4& dst = it->second;
                         const CFRNodeV4& src = kv.second;
                         for (int a = 0; a < dst.n_acts; ++a) {
-                            dst.regret_sum[a] = std::max(0.0f, dst.regret_sum[a] + src.regret_sum[a] / static_cast<float>(num_threads));
+                            dst.regret_sum[a] += std::max(0.0f, src.regret_sum[a]) * inv_t;
                             dst.strategy_sum[a] += src.strategy_sum[a];
                         }
                     }
                 }
                 locals[tid].clear();
+            }
+
+            // Mild DCFR positive-regret discount across chunks
+            if (total_iterations > 0) {
+                for (auto& kv : nodes) {
+                    for (int a = 0; a < kv.second.n_acts; ++a) {
+                        kv.second.regret_sum[a] *= 0.97f;
+                    }
+                }
             }
 
             total_iterations += this_chunk;

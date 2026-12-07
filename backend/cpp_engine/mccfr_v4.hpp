@@ -230,32 +230,41 @@ public:
                 run_worker_iters(lmap, my_iters, base_iter + my_start, rng);
             }
 
-            // Merge thread-local regret deltas and strategy sums into global table
-            // Apply mild DCFR discount (t^2 / (t^2 + 1) style) to old regrets on subsequent chunks
-            if (total_iterations > 0) {
-                for (auto& kv : nodes) {
-                    for (int a = 0; a < kv.second.n_acts; ++a) {
-                        kv.second.regret_sum[a] *= 0.92f;
-                    }
+            // Merge thread-local tables cleanly without doubling regrets!
+            for (auto& kv : nodes) {
+                for (int a = 0; a < kv.second.n_acts; ++a) {
+                    kv.second.regret_sum[a] = 0.0f;
                 }
             }
 
+            float inv_t = 1.0f / static_cast<float>(num_threads);
             for (int tid = 0; tid < num_threads; ++tid) {
                 for (const auto& kv : locals[tid]) {
                     auto it = nodes.find(kv.first);
                     if (it == nodes.end()) {
-                        nodes.emplace(kv.first, kv.second);
+                        CFRNodeV4 ins = kv.second;
+                        for (int a = 0; a < ins.n_acts; ++a) {
+                            ins.regret_sum[a] = std::max(0.0f, ins.regret_sum[a] * inv_t);
+                        }
+                        nodes.emplace(kv.first, ins);
                     } else {
                         CFRNodeV4& dst = it->second;
                         const CFRNodeV4& src = kv.second;
                         for (int a = 0; a < dst.n_acts; ++a) {
-                            // Blend regrets averaged across workers
-                            dst.regret_sum[a] = std::max(0.0f, dst.regret_sum[a] + src.regret_sum[a] / static_cast<float>(num_threads));
+                            dst.regret_sum[a] += std::max(0.0f, src.regret_sum[a]) * inv_t;
                             dst.strategy_sum[a] += src.strategy_sum[a];
                         }
                     }
                 }
                 locals[tid].clear();
+            }
+
+            if (total_iterations > 0) {
+                for (auto& kv : nodes) {
+                    for (int a = 0; a < kv.second.n_acts; ++a) {
+                        kv.second.regret_sum[a] *= 0.97f;
+                    }
+                }
             }
 
             total_iterations += this_chunk;
