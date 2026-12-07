@@ -20,8 +20,9 @@ if ($LASTEXITCODE -ne 0) {
 $mingwBin = Split-Path -Parent $gpp
 foreach ($dep in @("libgomp-1.dll", "libwinpthread-1.dll", "libgcc_s_seh-1.dll")) {
     $depPath = Join-Path $mingwBin $dep
-    if (Test-Path $depPath) {
-        Copy-Item $depPath (Join-Path $scriptDir $dep) -Force
+    $dstPath = Join-Path $scriptDir $dep
+    if ((Test-Path $depPath) -and (-not (Test-Path $dstPath))) {
+        Copy-Item $depPath $dstPath -Force
     }
 }
 

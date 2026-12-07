@@ -1,8 +1,8 @@
-# NeonHoldem AI — No-Limit Texas Hold'em Poker Bot & GTO Coach
+# HoldemGTO — Pluribus-Class No-Limit Texas Hold'em AI, EV Leak Finder & TexasSolver Integration
 
-A full-stack No-Limit Texas Hold'em web application featuring a **C++20 OpenMP Poker AI Engine** (**5M-Hand MCCFR+ Blueprint** + **Real-Time PioSOLVER-Style DCFR Postflop Subgame Solver** with exact 1,326-combo card removal), a **Deterministic Duplicate-Dealing Poker Elo Benchmark Arena**, an **Educational Math vs. GTO Coach**, and an offline **Local Ollama AI Chat Coach**.
+A full-stack No-Limit Texas Hold'em web application featuring a **C++20 OpenMP + PyTorch CUDA v4 ("Pluribus-Class") Poker AI Engine** (**169 Exact Preflop + 64 2D-Draw/Blocker Postflop Multi-Sizing MCCFR+ Blueprint**, **RTX 4060 PyTorch Residual Counterfactual Value Network** for **Depth-Limited Flop Subgame Search**, and **Exact 1,326-Combo Blocker-Aware Turn & River DCFR Subgame Solver**), an **EV-Based Leak Finder & Blunder Tracker (0% Rake)** with on-demand **TexasSolver CLI** deep postflop solving, a **Deterministic Duplicate-Dealing Poker Elo Benchmark Arena**, and an offline **Local Ollama AI Chat Coach**.
 
-Built with **C++20 (OpenMP)**, **Python (FastAPI)**, and **React + TypeScript + Tailwind CSS**.
+Built with **C++20 (OpenMP)**, **PyTorch (CUDA)**, **Python (FastAPI)**, and **React + TypeScript + Tailwind CSS**.
 
 ---
 

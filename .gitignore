@@ -16,6 +16,10 @@ backend/data/study_mistakes.json
 backend/data/leak_history.json
 backend/solvers/texassolver/
 backend/data/*.tmp
+backend/data/cpp_mccfr_v4.bin
+backend/data/cfv_dataset.npz
+backend/data/cfv_value_net.pt
+*.dll.old
 
 # Env & OS
 .env

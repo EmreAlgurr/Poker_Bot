@@ -14,9 +14,16 @@ from poker_engine.game import LegalActions, PokerTable
 from .cpp_bridge import (
     cpp_estimate_equity,
     cpp_fast_postflop_bucket,
+    cpp_postflop_bucket_2d_64,
     cpp_preflop_bucket,
+    cpp_preflop_exact_169,
+    cpp_solve_flop_depth_limited,
     cpp_solve_postflop_subgame,
+    cpp_v4_query,
+    ensure_v4_blueprint_loaded,
+    get_v4_blueprint_stats,
     is_cpp_available,
+    is_cpp_v4_available,
 )
 from .equity import (
     analyze_board_texture,
@@ -33,6 +40,56 @@ from .preflop_ranges import (
 )
 from .profiles import BotProfile, get_profile
 from .range_tracker import build_1326_range
+
+try:
+    from neural.value_net import get_neural_cfv_status, is_neural_cfv_ready, predict_flop_leaf_cfv
+except Exception:
+    def get_neural_cfv_status() -> Dict[str, Any]:
+        return {"loaded": False, "samples_trained": 0}
+
+    def is_neural_cfv_ready() -> bool:
+        return False
+
+    def predict_flop_leaf_cfv(*args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_ACT_TO_CODE = {"f": 0, "c": 1, "m": 2, "l": 3, "a": 4}
+
+
+def _pack_v4_hist(street_hist: str) -> Tuple[int, int]:
+    h = street_hist[-4:]
+    packed = 0
+    for idx, ch in enumerate(h):
+        packed |= (_ACT_TO_CODE.get(ch, 1) & 7) << (idx * 3)
+    return packed, len(h)
+
+
+def _v4_spr_bucket(eff_stack: float, pot: float) -> int:
+    if pot <= 0:
+        return 2
+    spr = eff_stack / pot
+    if spr < 3.0:
+        return 0
+    if spr <= 8.0:
+        return 1
+    return 2
+
+
+def _v4_legal_mask(legal: LegalActions, eff_stack: float, pot: float, street_idx: int) -> int:
+    mask = 0
+    if not legal.can_check:
+        mask |= 1  # fold
+    mask |= 2  # check/call
+    if legal.can_bet or legal.can_raise:
+        eff_after = max(0.0, eff_stack - legal.call_amount)
+        if eff_after <= pot * 0.45 + 4:
+            mask |= 16
+        else:
+            mask |= 4 | 8
+            if eff_after >= pot * 1.1 or street_idx == 3:
+                mask |= 16
+    return mask
 
 
 @dataclass
@@ -304,6 +361,23 @@ def decide_action(
             to_call_bb=to_call_bb,
         )
 
+        v4_hit = None
+        if profile.key == "gto_pro" and is_cpp_v4_available() and ensure_v4_blueprint_loaded():
+            b169 = cpp_preflop_exact_169(seat.hole_cards[0], seat.hole_cards[1])
+            hpack, hlen = _pack_v4_hist(street_hist)
+            lmask = _v4_legal_mask(legal, eff_stack, table.pot, 0)
+            v4_hit = cpp_v4_query(
+                street=0,
+                role=role,
+                bucket=b169,
+                tex=0,
+                prior_agg=0,
+                spr_bucket=_v4_spr_bucket(eff_stack, table.pot),
+                legal_mask=lmask,
+                hist_packed=hpack,
+                hist_len=hlen,
+            )
+
         if blueprint.version >= 3 and is_cpp_available():
             pre_bucket = cpp_preflop_bucket(seat.hole_cards[0], seat.hole_cards[1])
         else:
@@ -317,12 +391,23 @@ def decide_action(
             street_hist=street_hist,
             facing_bet=not legal.can_check,
         )
-        mccfr_3way = {
-            "fold": mccfr_raw.get("f", 0.0),
-            "call": mccfr_raw.get("c", 0.0),
-            "raise": mccfr_raw.get("m", 0.0) + mccfr_raw.get("l", 0.0) + mccfr_raw.get("a", 0.0),
-        }
-        mccfr_3way = _normalize_probs(mccfr_3way)
+        v3_3way = _normalize_probs(
+            {
+                "fold": mccfr_raw.get("f", 0.0),
+                "call": mccfr_raw.get("c", 0.0),
+                "raise": mccfr_raw.get("m", 0.0) + mccfr_raw.get("l", 0.0) + mccfr_raw.get("a", 0.0),
+            }
+        )
+        if v4_hit is not None:
+            v4_p = _normalize_probs(v4_hit["probs"])
+            v4_iters = int(get_v4_blueprint_stats().get("total_iterations", 0))
+            # Scale v4 blueprint weight smoothly with training maturity (full 1.0 at >= 50M hands)
+            alpha_v4 = min(1.0, max(0.20, v4_iters / 50_000_000.0))
+            mccfr_3way = _normalize_probs(
+                {k: (1.0 - alpha_v4) * v3_3way[k] + alpha_v4 * v4_p[k] for k in ("fold", "call", "raise")}
+            )
+        else:
+            mccfr_3way = v3_3way
 
         # Blend GTO preflop ranges + MCCFR blueprint (protect decisive GTO folds/raises from noise!)
         w_mccfr = profile.mccfr_weight * (0.70 if len(active_opponents) == 1 else 0.40)
@@ -440,7 +525,9 @@ def decide_action(
         opp_seat_idx = active_opponents[0].seat_idx
         max_c = 150 if fast_mode else 340
         opp_range_1326 = build_1326_range(table, opp_seat_idx, primary_opp, max_active_combos=max_c)
-        if profile.key == "gto_pro" and use_subgame_solver and len(table.board) in (4, 5):
+        cfv_samples_ready = int(get_neural_cfv_status().get("samples_trained", 0)) >= 4_000
+        want_flop_neural = (len(table.board) == 3 and is_neural_cfv_ready() and cfv_samples_ready)
+        if profile.key == "gto_pro" and use_subgame_solver and (len(table.board) in (4, 5) or want_flop_neural):
             hero_range_1326 = build_1326_range(table, seat_idx, None, max_active_combos=max_c)
 
     if cpp_ok:
@@ -475,7 +562,24 @@ def decide_action(
     implied_bonus = draws["draw_equity_bonus"] * 0.25 if (table.phase in ("flop", "turn") and spr >= 1.5) else 0.0
     eff_equity = min(0.99, equity + implied_bonus)
 
-    # Query MCCFR Blueprint
+    # Query MCCFR Blueprint (prefer v4 64-2D-bucket + SPR blueprint when loaded for GTO Pro!)
+    v4_post_hit = None
+    if profile.key == "gto_pro" and is_cpp_v4_available() and ensure_v4_blueprint_loaded():
+        b64, t64 = cpp_postflop_bucket_2d_64(seat.hole_cards[0], seat.hole_cards[1], table.board)
+        hpack, hlen = _pack_v4_hist(street_hist)
+        lmask = _v4_legal_mask(legal, eff_stack, table.pot, street_idx)
+        v4_post_hit = cpp_v4_query(
+            street=street_idx,
+            role=role,
+            bucket=b64,
+            tex=t64,
+            prior_agg=prior_agg,
+            spr_bucket=_v4_spr_bucket(eff_stack, table.pot),
+            legal_mask=lmask,
+            hist_packed=hpack,
+            hist_len=hlen,
+        )
+
     mccfr_raw = blueprint.query(
         street=street_idx,
         role=role,
@@ -485,13 +589,31 @@ def decide_action(
         street_hist=street_hist,
         facing_bet=not legal.can_check,
     )
-    mccfr_3way = _normalize_probs(
+    v3_post_3way = _normalize_probs(
         {
             "fold": mccfr_raw.get("f", 0.0),
             "call": mccfr_raw.get("c", 0.0),
             "raise": mccfr_raw.get("m", 0.0) + mccfr_raw.get("l", 0.0) + mccfr_raw.get("a", 0.0),
         }
     )
+    if v4_post_hit is not None:
+        v4_p = _normalize_probs(v4_post_hit["probs"])
+        v4_iters = int(get_v4_blueprint_stats().get("total_iterations", 0))
+        alpha_v4 = min(1.0, max(0.20, v4_iters / 50_000_000.0))
+        mccfr_3way = _normalize_probs(
+            {k: (1.0 - alpha_v4) * v3_post_3way[k] + alpha_v4 * v4_p[k] for k in ("fold", "call", "raise")}
+        )
+        if alpha_v4 >= 0.5:
+            sp = v4_post_hit["sizing_probs"]
+            mccfr_raw = {
+                "f": v4_post_hit["probs"]["fold"],
+                "c": v4_post_hit["probs"]["call"],
+                "m": sp["small"],
+                "l": sp["large"],
+                "a": sp["overbet"],
+            }
+    else:
+        mccfr_3way = v3_post_3way
 
     has_strong_draw = draws["flush_draw"] or draws["oesd"]
 
@@ -511,35 +633,65 @@ def decide_action(
         opp_fold_to_bet=opp_fold_to_bet,
     )
 
-    # Real-Time C++20 DCFR Subgame Solver on Turn & River (exact 1326-combo blockers!)
+    # Real-Time C++20 DCFR Subgame Solver:
+    # - Turn & River: Exact 1,326-combo blocker-aware DCFR
+    # - Flop: Depth-Limited 1,326-combo DCFR powered by RTX 4060 Neural CFV Leaf Value Oracle!
     subgame_info: Optional[Dict[str, Any]] = None
     if (
         profile.key == "gto_pro"
         and use_subgame_solver
         and cpp_ok
         and num_opp == 1
-        and len(table.board) in (4, 5)
         and hero_range_1326 is not None
         and opp_range_1326 is not None
     ):
-        is_river = len(table.board) == 5
-        sg_iters = (80 if is_river else 40) if fast_mode else (180 if is_river else 90)
-        sg_target = (0.35 if is_river else 0.70) if fast_mode else (0.20 if is_river else 0.40)
         min_r_add = max(table.big_blind, legal.min_raise_to - seat.street_bet) if (legal.can_bet or legal.can_raise) else table.big_blind
-        subgame_info = cpp_solve_postflop_subgame(
-            board=table.board,
-            hero_cards=seat.hole_cards,
-            hero_is_oop=not is_ip,
-            pot=float(table.pot),
-            eff_stack=float(eff_stack - seat.street_bet),
-            to_call=float(legal.call_amount),
-            hero_street_bet=int(seat.street_bet),
-            min_raise_add=int(min_r_add),
-            hero_range_1326=hero_range_1326,
-            opp_range_1326=opp_range_1326,
-            max_iters=sg_iters,
-            target_exploitability_pct=sg_target,
-        )
+        if len(table.board) in (4, 5):
+            is_river = len(table.board) == 5
+            sg_iters = (80 if is_river else 40) if fast_mode else (180 if is_river else 90)
+            sg_target = (0.35 if is_river else 0.70) if fast_mode else (0.20 if is_river else 0.40)
+            subgame_info = cpp_solve_postflop_subgame(
+                board=table.board,
+                hero_cards=seat.hole_cards,
+                hero_is_oop=not is_ip,
+                pot=float(table.pot),
+                eff_stack=float(eff_stack - seat.street_bet),
+                to_call=float(legal.call_amount),
+                hero_street_bet=int(seat.street_bet),
+                min_raise_add=int(min_r_add),
+                hero_range_1326=hero_range_1326,
+                opp_range_1326=opp_range_1326,
+                max_iters=sg_iters,
+                target_exploitability_pct=sg_target,
+            )
+        elif len(table.board) == 3 and is_neural_cfv_ready():
+            cfv_pair = predict_flop_leaf_cfv(
+                board=table.board,
+                pot=float(table.pot),
+                eff_stack=float(eff_stack - seat.street_bet),
+                hero_is_ip=is_ip,
+                range_p0_1326=hero_range_1326,
+                range_p1_1326=opp_range_1326,
+            )
+            if cfv_pair is not None:
+                leaf_p0, leaf_p1 = cfv_pair
+                sg_iters = 30 if fast_mode else 60
+                subgame_info = cpp_solve_flop_depth_limited(
+                    board=table.board,
+                    hero_cards=seat.hole_cards,
+                    hero_is_oop=not is_ip,
+                    pot=float(table.pot),
+                    eff_stack=float(eff_stack - seat.street_bet),
+                    to_call=float(legal.call_amount),
+                    hero_street_bet=int(seat.street_bet),
+                    min_raise_add=int(min_r_add),
+                    hero_range_1326=hero_range_1326,
+                    opp_range_1326=opp_range_1326,
+                    leaf_cfv_p0_64=leaf_p0,
+                    leaf_cfv_p1_64=leaf_p1,
+                    max_iters=sg_iters,
+                    target_exploitability_pct=0.50 if fast_mode else 0.30,
+                )
 
     if subgame_info is not None:
         sg_p = dict(subgame_info["probs"])
@@ -557,7 +709,14 @@ def decide_action(
             sg_p["raise"] += boost
 
         # Weight more toward EV Mini-Solver vs ultra-loose fish/random bots, more toward DCFR Nash vs strong regs
-        w_sg = 0.40 if opp_vpip >= 0.68 else 0.65
+        if len(table.board) == 3:
+            # Gate Flop Neural Depth-Limited Search weight smoothly by CFV-Net training dataset maturity
+            cfv_samples = int(get_neural_cfv_status().get("samples_trained", 0))
+            cfv_mat = min(1.0, cfv_samples / 10_000.0)
+            base_flop_w = 0.15 + 0.35 * cfv_mat  # 0.19 at 1.2k samples -> 0.50 at 10k+ overnight samples
+            w_sg = min(base_flop_w, 0.25) if opp_vpip >= 0.68 else base_flop_w
+        else:
+            w_sg = 0.40 if opp_vpip >= 0.68 else 0.65
         blended = {
             act: w_sg * sg_p[act] + (1.0 - w_sg) * ev_probs[act]
             for act in ("fold", "call", "raise")

@@ -361,4 +361,123 @@ inline int fast_postflop_bucket_with_meta(int h0, int h1, const int* board, cons
     return 0; // pure air
 }
 
+// v4 Pluribus-Class: Exact 169 canonical preflop hand index (0..168) — ZERO preflop abstraction
+// 0..12: pairs (22..AA), 13..90: suited (78), 91..168: offsuit (78)
+inline int preflop_exact_169(int c1, int c2) {
+    int r1 = c1 >> 2, r2 = c2 >> 2;
+    int s1 = c1 & 3, s2 = c2 & 3;
+    if (r1 == r2) return r1; // 0..12
+    int hi = (r1 > r2) ? r1 : r2;
+    int lo = (r1 > r2) ? r2 : r1;
+    int pair_idx = (hi * (hi - 1)) / 2 + lo; // 0..77
+    return (s1 == s2) ? (13 + pair_idx) : (91 + pair_idx);
+}
+
+// v4 Pluribus-Class: 2D Postflop Bucketing (64 buckets = 16 strength tiers x 4 draw/blocker tiers)
+// Flop/Turn draw_tier: 0=none, 1=gutshot/backdoor-FD, 2=OESD/FD, 3=Nut-FD/Combo-Draw
+// River blocker_tier:  0=none, 1=K/Q-blocker, 2=Ace-blocker, 3=Nut-Flush-Suit-Blocker
+inline int postflop_bucket_2d_64(int h0, int h1, const int* board, const BoardMeta& m) {
+    int cards[7];
+    cards[0] = h0;
+    cards[1] = h1;
+    for (int i = 0; i < m.board_len; ++i) cards[2 + i] = board[i];
+    uint32_t score = evaluate_cards(cards, 2 + m.board_len);
+    int cat = static_cast<int>(score >> 20);
+    int hr0 = h0 >> 2, hr1 = h1 >> 2;
+    int hs0 = h0 & 3, hs1 = h1 & 3;
+    int hi_hole = (hr0 > hr1) ? hr0 : hr1;
+
+    // 1. Made-hand strength tier (0..15)
+    int strength = 0;
+    if (cat >= 6) {
+        strength = 15; // Full house / Quads / SF
+    } else if (cat == 5 || cat == 4) {
+        strength = 14; // Flush / Straight
+    } else if (cat == 3) {
+        strength = 13; // Trips / Set
+    } else if (cat == 2) {
+        int hi_p = static_cast<int>((score >> 8) & 0xFu);
+        strength = (hi_p >= m.top_rank) ? 12 : 11; // Top two pair vs bottom/mid two pair
+    } else if (cat == 1) {
+        int pair_rank = static_cast<int>((score >> 12) & 0xFu);
+        int kicker = (hr0 == pair_rank) ? hr1 : ((hr1 == pair_rank) ? hr0 : hi_hole);
+        if (pair_rank > m.top_rank) {
+            strength = 10; // Overpair
+        } else if (pair_rank == m.top_rank) {
+            if (kicker >= 10) strength = 9;      // Top pair top kicker (Q/K/A)
+            else if (kicker >= 7) strength = 8;  // Top pair medium kicker (9/T/J)
+            else strength = 7;                   // Top pair weak kicker
+        } else if (pair_rank >= m.second_rank) {
+            strength = (kicker >= 10) ? 6 : 5;   // Middle pair good/weak kicker
+        } else {
+            strength = (kicker >= 10) ? 4 : 3;   // Low/under pair
+        }
+    } else {
+        if (hi_hole == 12) strength = 2;         // Ace-high
+        else if (hi_hole >= 10) strength = 1;    // K/Q-high
+        else strength = 0;                       // Low air
+    }
+
+    // 2. Draw tier (Flop/Turn) or Blocker tier (River) (0..3)
+    int aux = 0;
+    if (m.board_len < 5) {
+        bool flush_draw = false;
+        bool nut_flush_draw = false;
+        bool backdoor_fd = false;
+        for (int s = 0; s < 4; ++s) {
+            int in_hand = (hs0 == s ? 1 : 0) + (hs1 == s ? 1 : 0);
+            int cnt = m.suit_counts[s] + in_hand;
+            if (cnt == 4 && in_hand >= 1) {
+                flush_draw = true;
+                if ((hs0 == s && hr0 >= 11) || (hs1 == s && hr1 >= 11)) nut_flush_draw = true;
+            } else if (m.board_len == 3 && cnt == 3 && in_hand == 2) {
+                backdoor_fd = true;
+            }
+        }
+        bool oesd = false;
+        bool gutshot = false;
+        if (cat < 4) {
+            uint32_t all_rm = m.board_rank_mask | (1u << hr0) | (1u << hr1);
+            uint32_t ext = (all_rm << 1) | ((all_rm >> 12) & 1u);
+            const auto& tbl = tables();
+            for (int lo = 0; lo <= 9; ++lo) {
+                uint32_t w = (ext >> lo) & 0x1Fu;
+                if (tbl.popcnt[w] == 4) {
+                    if ((w == 0x1Eu || w == 0x0Fu) && lo > 0 && lo < 9) {
+                        oesd = true;
+                        break;
+                    }
+                    gutshot = true;
+                }
+            }
+        }
+        if ((flush_draw && (oesd || gutshot)) || nut_flush_draw) {
+            aux = 3; // Combo draw or Nut Flush Draw
+        } else if (flush_draw || oesd) {
+            aux = 2; // Flush draw or OESD
+        } else if (gutshot || backdoor_fd) {
+            aux = 1; // Gutshot or Backdoor FD
+        } else {
+            aux = 0;
+        }
+    } else {
+        // River: Blocker awareness (crucial for GTO river bluffing & hero-calling!)
+        int dom_suit = -1;
+        for (int s = 0; s < 4; ++s) {
+            if (m.suit_counts[s] >= 3) { dom_suit = s; break; }
+        }
+        if (dom_suit >= 0 && ((hs0 == dom_suit && hr0 >= 11) || (hs1 == dom_suit && hr1 >= 11))) {
+            aux = 3; // Holds Ace or King of the flush suit!
+        } else if (hr0 == 12 || hr1 == 12) {
+            aux = 2; // Holds Ace blocker
+        } else if (hi_hole >= 10) {
+            aux = 1; // Holds K or Q blocker
+        } else {
+            aux = 0;
+        }
+    }
+
+    return (strength << 2) | (aux & 3);
+}
+
 } // namespace poker_cpp

@@ -28,7 +28,14 @@ from bot_ai.benchmark import (
     run_full_benchmark,
 )
 from bot_ai.coach import analyze_completed_hand, get_live_coach_advice
-from bot_ai.cpp_bridge import cpp_mccfr_train, cpp_status, is_cpp_available
+from bot_ai.cpp_bridge import (
+    cpp_mccfr_train,
+    cpp_status,
+    get_v4_blueprint_stats,
+    is_cpp_available,
+    is_cpp_v4_available,
+)
+from neural.value_net import get_neural_cfv_status
 from bot_ai.hybrid_bot import decide_action
 from bot_ai.mccfr import BlueprintLookup, MCCFRTrainer
 from bot_ai.ollama_coach import (
@@ -822,3 +829,12 @@ def clear_leaks() -> Dict[str, Any]:
 @app.get("/api/solver/status")
 def solver_status() -> Dict[str, Any]:
     return get_deep_solver_status()
+
+
+@app.get("/api/pluribus/status")
+def pluribus_status() -> Dict[str, Any]:
+    return {
+        "cpp_v4_available": is_cpp_v4_available(),
+        "v4_blueprint": get_v4_blueprint_stats(),
+        "neural_cfv": get_neural_cfv_status(),
+    }

@@ -52,6 +52,19 @@ class CMCCFRTrainStats(ctypes.Structure):
     ]
 
 
+class CV4QueryResult(ctypes.Structure):
+    _fields_ = [
+        ("found", ctypes.c_int),
+        ("prob_f", ctypes.c_double),
+        ("prob_c", ctypes.c_double),
+        ("prob_m", ctypes.c_double),
+        ("prob_l", ctypes.c_double),
+        ("prob_a", ctypes.c_double),
+        ("prob_raise_total", ctypes.c_double),
+        ("best_action", ctypes.c_int),
+    ]
+
+
 PROGRESS_CB_TYPE = ctypes.CFUNCTYPE(None, ctypes.c_int64, ctypes.c_int64, ctypes.c_int)
 
 
@@ -137,6 +150,95 @@ class _CppEngine:
             lib.cpp_mccfr_train.restype = ctypes.c_int
 
             self.version = int(lib.cpp_version())
+
+            if self.version >= 4:
+                lib.cpp_preflop_exact_169.argtypes = [ctypes.c_int, ctypes.c_int]
+                lib.cpp_preflop_exact_169.restype = ctypes.c_int
+
+                lib.cpp_postflop_bucket_2d_64.argtypes = [
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.POINTER(ctypes.c_int),
+                    ctypes.c_int,
+                    ctypes.POINTER(ctypes.c_int),
+                    ctypes.POINTER(ctypes.c_int),
+                ]
+                lib.cpp_postflop_bucket_2d_64.restype = None
+
+                lib.cpp_v4_train.argtypes = [
+                    ctypes.c_char_p,
+                    ctypes.c_int64,
+                    ctypes.c_int,
+                    ctypes.c_uint64,
+                    ctypes.c_int,
+                    ctypes.POINTER(CMCCFRTrainStats),
+                ]
+                lib.cpp_v4_train.restype = ctypes.c_int
+
+                lib.cpp_v4_load.argtypes = [
+                    ctypes.c_char_p,
+                    ctypes.POINTER(CMCCFRTrainStats),
+                ]
+                lib.cpp_v4_load.restype = ctypes.c_int
+
+                lib.cpp_v4_query.argtypes = [
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_uint32,
+                    ctypes.c_uint32,
+                    ctypes.c_int,
+                    ctypes.POINTER(CV4QueryResult),
+                ]
+                lib.cpp_v4_query.restype = None
+
+                lib.cpp_solve_flop_depth_limited.argtypes = [
+                    ctypes.POINTER(ctypes.c_int),
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_double,
+                    ctypes.c_double,
+                    ctypes.c_double,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.c_int,
+                    ctypes.c_double,
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(CSubgameResult),
+                ]
+                lib.cpp_solve_flop_depth_limited.restype = None
+
+                lib.cpp_encode_cfv_features.argtypes = [
+                    ctypes.POINTER(ctypes.c_int),
+                    ctypes.c_int,
+                    ctypes.c_double,
+                    ctypes.c_double,
+                    ctypes.c_int,
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(ctypes.c_float),
+                ]
+                lib.cpp_encode_cfv_features.restype = None
+
+                lib.cpp_generate_turn_cfv_dataset.argtypes = [
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_uint64,
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(ctypes.c_float),
+                ]
+                lib.cpp_generate_turn_cfv_dataset.restype = ctypes.c_int
+
             self.lib = lib
             self.available = True
             self.error = None
@@ -333,3 +435,274 @@ def cpp_mccfr_train(
         "elapsed_seconds": round(float(out.elapsed_seconds), 2),
         "threads_used": int(out.threads_used),
     }
+
+
+# ======================= v4 PLURIBUS-CLASS WRAPPERS =======================
+
+_V4_CKPT_DEFAULT = os.path.join(_BACKEND_DIR, "data", "cpp_mccfr_v4.bin")
+_V4_LOADED = False
+_V4_STATS: Dict[str, Any] = {"loaded": False, "total_iterations": 0, "infosets": 0, "avg_regret": 0.0}
+
+
+def is_cpp_v4_available() -> bool:
+    return _ENGINE.available and _ENGINE.version >= 4
+
+
+def cpp_preflop_exact_169(c1: int, c2: int) -> int:
+    if not is_cpp_v4_available() or _ENGINE.lib is None:
+        raise RuntimeError("C++ v4 engine unavailable")
+    return int(_ENGINE.lib.cpp_preflop_exact_169(int(c1), int(c2)))
+
+
+def cpp_postflop_bucket_2d_64(c1: int, c2: int, board: Sequence[int]) -> Tuple[int, int]:
+    if not is_cpp_v4_available() or _ENGINE.lib is None:
+        raise RuntimeError("C++ v4 engine unavailable")
+    b_arr = (ctypes.c_int * len(board))(*board)
+    ob = ctypes.c_int(0)
+    ot = ctypes.c_int(0)
+    _ENGINE.lib.cpp_postflop_bucket_2d_64(int(c1), int(c2), b_arr, len(board), ctypes.byref(ob), ctypes.byref(ot))
+    return int(ob.value), int(ot.value)
+
+
+def cpp_v4_load(checkpoint_path: str = _V4_CKPT_DEFAULT) -> Dict[str, Any]:
+    global _V4_LOADED, _V4_STATS
+    if not is_cpp_v4_available() or _ENGINE.lib is None or not os.path.isfile(checkpoint_path):
+        return dict(_V4_STATS)
+    out = CMCCFRTrainStats()
+    ok = _ENGINE.lib.cpp_v4_load(checkpoint_path.encode("utf-8"), ctypes.byref(out))
+    if ok:
+        _V4_LOADED = True
+        _V4_STATS = {
+            "loaded": True,
+            "total_iterations": int(out.total_iterations),
+            "infosets": int(out.infosets),
+            "avg_regret": round(float(out.avg_regret), 6),
+            "strategy_delta": round(float(out.strategy_delta), 6),
+        }
+    return dict(_V4_STATS)
+
+
+def ensure_v4_blueprint_loaded() -> bool:
+    if _V4_LOADED:
+        return True
+    if os.path.isfile(_V4_CKPT_DEFAULT):
+        cpp_v4_load(_V4_CKPT_DEFAULT)
+    return _V4_LOADED
+
+
+def get_v4_blueprint_stats() -> Dict[str, Any]:
+    ensure_v4_blueprint_loaded()
+    return dict(_V4_STATS)
+
+
+def cpp_v4_train(
+    iterations: int,
+    checkpoint_path: str = _V4_CKPT_DEFAULT,
+    num_threads: int = 14,
+    seed: int = 42,
+    reset_from_scratch: bool = False,
+) -> Dict[str, Any]:
+    global _V4_LOADED, _V4_STATS
+    if not is_cpp_v4_available() or _ENGINE.lib is None:
+        raise RuntimeError("C++ v4 engine unavailable")
+    os.makedirs(os.path.dirname(checkpoint_path), exist_ok=True)
+    out = CMCCFRTrainStats()
+    ok = _ENGINE.lib.cpp_v4_train(
+        checkpoint_path.encode("utf-8"),
+        int(iterations),
+        int(num_threads),
+        int(seed) & 0xFFFFFFFFFFFFFFFF,
+        1 if reset_from_scratch else 0,
+        ctypes.byref(out),
+    )
+    if not ok:
+        raise RuntimeError("C++ v4 MCCFR training failed to save checkpoint")
+    _V4_LOADED = True
+    _V4_STATS = {
+        "loaded": True,
+        "total_iterations": int(out.total_iterations),
+        "iterations_added": int(out.iterations_added),
+        "infosets": int(out.infosets),
+        "avg_regret": round(float(out.avg_regret), 6),
+        "strategy_delta": round(float(out.strategy_delta), 6),
+        "elapsed_seconds": round(float(out.elapsed_seconds), 2),
+        "threads_used": int(out.threads_used),
+    }
+    return dict(_V4_STATS)
+
+
+def cpp_v4_query(
+    street: int,
+    role: int,
+    bucket: int,
+    tex: int,
+    prior_agg: int,
+    spr_bucket: int,
+    legal_mask: int,
+    hist_packed: int,
+    hist_len: int,
+) -> Optional[Dict[str, Any]]:
+    if not is_cpp_v4_available() or _ENGINE.lib is None or not ensure_v4_blueprint_loaded():
+        return None
+    out = CV4QueryResult()
+    _ENGINE.lib.cpp_v4_query(
+        int(street),
+        int(role),
+        int(bucket),
+        int(tex),
+        int(prior_agg),
+        int(spr_bucket),
+        int(legal_mask) & 31,
+        int(hist_packed) & 0xFFF,
+        int(hist_len),
+        ctypes.byref(out),
+    )
+    if out.found == 0:
+        return None
+    return {
+        "found": int(out.found),
+        "probs": {
+            "fold": float(out.prob_f),
+            "call": float(out.prob_c),
+            "raise": float(out.prob_raise_total),
+        },
+        "sizing_probs": {
+            "small": float(out.prob_m),
+            "large": float(out.prob_l),
+            "overbet": float(out.prob_a),
+        },
+        "best_action": int(out.best_action),
+    }
+
+
+def cpp_solve_flop_depth_limited(
+    board: Sequence[int],
+    hero_cards: Sequence[int],
+    hero_is_oop: bool,
+    pot: float,
+    eff_stack: float,
+    to_call: float,
+    hero_street_bet: int,
+    min_raise_add: int,
+    hero_range_1326: Sequence[float],
+    opp_range_1326: Sequence[float],
+    leaf_cfv_p0_64: Sequence[float],
+    leaf_cfv_p1_64: Sequence[float],
+    max_iters: int = 50,
+    target_exploitability_pct: float = 0.35,
+) -> Optional[Dict[str, Any]]:
+    """Depth-Limited Flop DCFR Subgame Solver powered by RTX 4060 Neural CFV Leaf Oracle."""
+    if not is_cpp_v4_available() or _ENGINE.lib is None or len(board) != 3 or len(hero_cards) != 2:
+        return None
+
+    b_arr = (ctypes.c_int * 3)(*board)
+    r0_arr = (ctypes.c_float * 1326)(*hero_range_1326)
+    r1_arr = (ctypes.c_float * 1326)(*opp_range_1326)
+    cfv0_arr = (ctypes.c_float * 64)(*leaf_cfv_p0_64)
+    cfv1_arr = (ctypes.c_float * 64)(*leaf_cfv_p1_64)
+    out = CSubgameResult()
+
+    _ENGINE.lib.cpp_solve_flop_depth_limited(
+        b_arr,
+        3,
+        int(hero_cards[0]),
+        int(hero_cards[1]),
+        1 if hero_is_oop else 0,
+        float(pot),
+        float(eff_stack),
+        float(to_call),
+        int(hero_street_bet),
+        int(max(1, min_raise_add)),
+        r0_arr,
+        r1_arr,
+        int(max_iters),
+        float(target_exploitability_pct),
+        cfv0_arr,
+        cfv1_arr,
+        ctypes.byref(out),
+    )
+    if not out.valid:
+        return None
+
+    type_names = {0: "fold", 1: "check" if to_call <= 0 else "call", 2: "bet" if to_call <= 0 else "raise", 3: "all_in"}
+    actions = [
+        {
+            "type": type_names.get(int(out.action_types[i]), "call"),
+            "added": int(out.action_amounts[i]),
+            "prob": round(float(out.action_probs[i]), 4),
+            "ev": round(float(out.action_evs[i]), 2),
+        }
+        for i in range(out.num_actions)
+    ]
+    return {
+        "probs": {
+            "fold": float(out.prob_fold),
+            "call": float(out.prob_call),
+            "raise": float(out.prob_raise),
+        },
+        "ev_fold": round(float(out.ev_fold), 2),
+        "ev_call": round(float(out.ev_call), 2),
+        "ev_raise": round(float(out.ev_raise), 2),
+        "best_raise_to": int(out.best_raise_to),
+        "exploitability_pct": round(float(out.exploitability_pct), 3),
+        "iterations": int(out.iterations),
+        "active_combos": int(out.active_combos),
+        "elapsed_ms": round(float(out.elapsed_ms), 2),
+        "actions": actions,
+    }
+
+
+def cpp_encode_cfv_features(
+    board: Sequence[int],
+    pot: float,
+    eff_stack: float,
+    hero_is_ip: bool,
+    range_p0_1326: Sequence[float],
+    range_p1_1326: Sequence[float],
+):
+    """Encode 188-float CFV feature vector matching C++ Turn DCFR dataset generator bit-for-bit."""
+    import numpy as np
+
+    if not is_cpp_v4_available() or _ENGINE.lib is None:
+        raise RuntimeError("C++ v4 engine unavailable")
+    b_arr = (ctypes.c_int * len(board))(*board)
+    r0_arr = (ctypes.c_float * 1326)(*range_p0_1326)
+    r1_arr = (ctypes.c_float * 1326)(*range_p1_1326)
+    out = np.zeros(188, dtype=np.float32)
+    _ENGINE.lib.cpp_encode_cfv_features(
+        b_arr,
+        len(board),
+        float(pot),
+        float(eff_stack),
+        1 if hero_is_ip else 0,
+        r0_arr,
+        r1_arr,
+        out.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+    )
+    return out
+
+
+def cpp_generate_turn_cfv_dataset(
+    num_samples: int,
+    dcfr_iters: int = 45,
+    num_threads: int = 14,
+    seed: int = 42,
+):
+    """Generate exact Turn DCFR Counterfactual Value ground-truth dataset on 14 CPU cores."""
+    import numpy as np
+
+    if not is_cpp_v4_available() or _ENGINE.lib is None:
+        raise RuntimeError("C++ v4 engine unavailable")
+    X = np.zeros((num_samples, 188), dtype=np.float32)
+    Y = np.zeros((num_samples, 64), dtype=np.float32)
+    M = np.zeros((num_samples, 64), dtype=np.float32)
+    ok_count = _ENGINE.lib.cpp_generate_turn_cfv_dataset(
+        int(num_samples),
+        int(dcfr_iters),
+        int(num_threads),
+        int(seed) & 0xFFFFFFFFFFFFFFFF,
+        X.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+        Y.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+        M.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+    )
+    return X, Y, M, int(ok_count)
