@@ -2,6 +2,7 @@
 #include "mccfr_engine.hpp"
 #include "mccfr_v4.hpp"
 #include "mccfr_6max_v5.hpp"
+#include "mccfr_6max_v6.hpp"
 #include "subgame_solver.hpp"
 
 #include <cstdint>
@@ -16,7 +17,7 @@
 extern "C" {
 
 EXPORT int cpp_version() {
-    return 5;
+    return 6;
 }
 
 EXPORT uint32_t cpp_evaluate_cards(const int* cards, int n) {
@@ -681,6 +682,85 @@ EXPORT int cpp_solve_rebel_1326_batch(
         }
     }
     return ok_count;
+}
+
+// ======================= v6 COMPACT-PRO 6-MAX SWEET-SPOT EXPORTS =======================
+
+EXPORT void cpp_postflop_bucket_v6_24(
+    int c1,
+    int c2,
+    const int* board,
+    int board_len,
+    int* out_bucket,
+    int* out_tex
+) {
+    auto meta = poker_cpp::compute_board_meta(board, board_len);
+    *out_bucket = poker_cpp::postflop_bucket_v6_24(c1, c2, board, meta);
+    *out_tex = meta.tex_bucket;
+}
+
+EXPORT int cpp_v6_train(
+    const char* checkpoint_path,
+    int64_t iterations,
+    int num_threads,
+    uint64_t seed,
+    int reset_from_scratch,
+    poker_cpp::V4TrainStats* out_stats
+) {
+    std::lock_guard<std::mutex> lock(poker_cpp::global_v6_mutex());
+    auto& trainer = poker_cpp::global_v6_store();
+    if (reset_from_scratch) {
+        trainer.nodes.clear();
+        trainer.total_iterations = 0;
+        trainer.avg_regret = 0.0;
+        trainer.strategy_delta = 0.0;
+    } else if (trainer.nodes.empty() && checkpoint_path && checkpoint_path[0] != '\0') {
+        trainer.load_checkpoint(checkpoint_path);
+    }
+    auto st = trainer.train_parallel(iterations, num_threads, seed);
+    bool ok = true;
+    if (checkpoint_path && checkpoint_path[0] != '\0') {
+        ok = trainer.save_checkpoint(checkpoint_path);
+    }
+    if (out_stats) *out_stats = st;
+    return ok ? 1 : 0;
+}
+
+EXPORT int cpp_v6_load(
+    const char* checkpoint_path,
+    poker_cpp::V4TrainStats* out_stats
+) {
+    std::lock_guard<std::mutex> lock(poker_cpp::global_v6_mutex());
+    auto& trainer = poker_cpp::global_v6_store();
+    bool ok = (checkpoint_path && checkpoint_path[0] != '\0')
+        ? trainer.load_checkpoint(checkpoint_path)
+        : false;
+    if (out_stats) {
+        out_stats->total_iterations = trainer.total_iterations;
+        out_stats->iterations_added = 0;
+        out_stats->infosets = static_cast<int>(trainer.nodes.size());
+        out_stats->avg_regret = trainer.avg_regret;
+        out_stats->strategy_delta = trainer.strategy_delta;
+        out_stats->elapsed_seconds = 0.0;
+        out_stats->threads_used = 1;
+    }
+    return ok ? 1 : 0;
+}
+
+EXPORT void cpp_v6_query(
+    int street,
+    int pos_or_ip,
+    int multiway,
+    int bucket,
+    int tex,
+    int spr_b,
+    int facing_state,
+    uint32_t legal_mask,
+    poker_cpp::V4QueryResult* out_res
+) {
+    std::lock_guard<std::mutex> lock(poker_cpp::global_v6_mutex());
+    const auto& trainer = poker_cpp::global_v6_store();
+    *out_res = trainer.query(street, pos_or_ip, multiway, bucket, tex, spr_b, facing_state, legal_mask);
 }
 
 } // extern "C"

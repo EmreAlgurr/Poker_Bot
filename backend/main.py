@@ -33,9 +33,11 @@ from bot_ai.cpp_bridge import (
     cpp_status,
     get_v4_blueprint_stats,
     get_v5_6max_stats,
+    get_v6_stats,
     is_cpp_available,
     is_cpp_v4_available,
     is_cpp_v5_available,
+    is_cpp_v6_available,
 )
 from neural.rebel_net import get_rebel_1326_status
 from neural.value_net import get_neural_cfv_status
@@ -852,8 +854,10 @@ def pluribus_status() -> Dict[str, Any]:
     return {
         "cpp_v4_available": is_cpp_v4_available(),
         "cpp_v5_available": is_cpp_v5_available(),
+        "cpp_v6_available": is_cpp_v6_available(),
         "v4_blueprint": get_v4_blueprint_stats(),
         "v5_6max_blueprint": get_v5_6max_stats(),
+        "v6_compact_6max": get_v6_stats(),
         "neural_cfv": get_neural_cfv_status(),
         "rebel_1326": get_rebel_1326_status(),
     }

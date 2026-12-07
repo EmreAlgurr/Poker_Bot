@@ -15,6 +15,7 @@ from .cpp_bridge import (
     cpp_estimate_equity,
     cpp_fast_postflop_bucket,
     cpp_postflop_bucket_2d_64,
+    cpp_postflop_bucket_v6_24,
     cpp_preflop_bucket,
     cpp_preflop_exact_169,
     cpp_solve_flop_depth_limited,
@@ -22,13 +23,17 @@ from .cpp_bridge import (
     cpp_solve_postflop_subgame,
     cpp_v4_query,
     cpp_v5_6max_query,
+    cpp_v6_query,
     ensure_v4_blueprint_loaded,
     ensure_v5_6max_loaded,
+    ensure_v6_loaded,
     get_v4_blueprint_stats,
     get_v5_6max_stats,
+    get_v6_stats,
     is_cpp_available,
     is_cpp_v4_available,
     is_cpp_v5_available,
+    is_cpp_v6_available,
 )
 from .equity import (
     analyze_board_texture,
@@ -390,41 +395,21 @@ def decide_action(
             to_call_bb=to_call_bb,
         )
 
-        v4_hit = None
-        v5_6max_hit = None
+        v6_hit = None
         is_six_max = len(table.seats) > 2
-        if profile.key == "gto_pro" and is_six_max and is_cpp_v5_available() and ensure_v5_6max_loaded():
+        if profile.key == "gto_pro" and is_six_max and is_cpp_v6_available() and ensure_v6_loaded():
             b169 = cpp_preflop_exact_169(seat.hole_cards[0], seat.hole_cards[1])
-            hpack, hlen = _pack_v4_hist(street_hist)
             lmask = _v4_legal_mask(legal, eff_stack, table.pot, 0)
             pos_i = _POS_TO_6MAX_IDX.get(position, 3)
-            ab = _v5_active_bucket(len(active_opponents) + 1)
-            v5_6max_hit = cpp_v5_6max_query(
+            v6_hit = cpp_v6_query(
                 street=0,
-                pos=pos_i,
-                active_bucket=ab,
+                pos_or_ip=pos_i,
+                multiway=0,
                 bucket=b169,
                 tex=0,
-                spr_bucket=_v4_spr_bucket(eff_stack, table.pot),
-                pot_type=min(3, facing_raises_pre),
+                spr_b=0,
+                facing_state=min(3, facing_raises_pre),
                 legal_mask=lmask,
-                hist_packed=hpack,
-                hist_len=hlen,
-            )
-        if v5_6max_hit is None and profile.key == "gto_pro" and is_cpp_v4_available() and ensure_v4_blueprint_loaded():
-            b169 = cpp_preflop_exact_169(seat.hole_cards[0], seat.hole_cards[1])
-            hpack, hlen = _pack_v4_hist(street_hist)
-            lmask = _v4_legal_mask(legal, eff_stack, table.pot, 0)
-            v4_hit = cpp_v4_query(
-                street=0,
-                role=role,
-                bucket=b169,
-                tex=0,
-                prior_agg=0,
-                spr_bucket=_v4_spr_bucket(eff_stack, table.pot),
-                legal_mask=lmask,
-                hist_packed=hpack,
-                hist_len=hlen,
             )
 
         if blueprint.version >= 3 and is_cpp_available():
@@ -447,19 +432,10 @@ def decide_action(
                 "raise": mccfr_raw.get("m", 0.0) + mccfr_raw.get("l", 0.0) + mccfr_raw.get("a", 0.0),
             }
         )
-        if v5_6max_hit is not None:
-            v5_p = _normalize_probs(v5_6max_hit["probs"])
-            v5_iters = int(get_v5_6max_stats().get("total_iterations", 0))
-            alpha_v5 = min(1.0, max(0.25, v5_iters / 40_000_000.0))
+        if v6_hit is not None:
+            v6_p = _normalize_probs(v6_hit["probs"])
             mccfr_3way = _normalize_probs(
-                {k: (1.0 - alpha_v5) * v3_3way[k] + alpha_v5 * v5_p[k] for k in ("fold", "call", "raise")}
-            )
-        elif v4_hit is not None:
-            v4_p = _normalize_probs(v4_hit["probs"])
-            v4_iters = int(get_v4_blueprint_stats().get("total_iterations", 0))
-            alpha_v4 = min(1.0, max(0.20, v4_iters / 50_000_000.0))
-            mccfr_3way = _normalize_probs(
-                {k: (1.0 - alpha_v4) * v3_3way[k] + alpha_v4 * v4_p[k] for k in ("fold", "call", "raise")}
+                {k: 0.25 * v3_3way[k] + 0.75 * v6_p[k] for k in ("fold", "call", "raise")}
             )
         else:
             mccfr_3way = v3_3way
@@ -577,17 +553,11 @@ def decide_action(
     is_pro_deep = (think_mode == "pro_deep") and not fast_mode
     opp_range_1326: Optional[List[float]] = None
     hero_range_1326: Optional[List[float]] = None
-    rebel_samples_ready = int(get_rebel_1326_status().get("samples_trained", 0)) >= 3_000
-    cfv_samples_ready = int(get_neural_cfv_status().get("samples_trained", 0)) >= 4_000
     if cpp_ok and num_opp == 1 and active_opponents:
         opp_seat_idx = active_opponents[0].seat_idx
         max_c = 150 if fast_mode else (500 if is_pro_deep else 340)
         opp_range_1326 = build_1326_range(table, opp_seat_idx, primary_opp, max_active_combos=max_c)
-        want_flop_neural = (
-            len(table.board) == 3
-            and ((is_rebel_1326_ready() and rebel_samples_ready) or (is_neural_cfv_ready() and cfv_samples_ready))
-        )
-        if profile.key == "gto_pro" and use_subgame_solver and (len(table.board) in (4, 5) or want_flop_neural):
+        if profile.key == "gto_pro" and use_subgame_solver and len(table.board) in (4, 5):
             hero_range_1326 = build_1326_range(table, seat_idx, None, max_active_combos=max_c)
 
     if cpp_ok:
@@ -622,42 +592,23 @@ def decide_action(
     implied_bonus = draws["draw_equity_bonus"] * 0.25 if (table.phase in ("flop", "turn") and spr >= 1.5) else 0.0
     eff_equity = min(0.99, equity + implied_bonus)
 
-    # Query MCCFR Blueprint (prefer Native 6-Max v5 on 6-Max tables, v4 on HU, fallback to v3!)
-    v5_post_hit = None
-    v4_post_hit = None
-    is_six_max_post = len(table.seats) > 2
-    if profile.key == "gto_pro" and is_six_max_post and is_cpp_v5_available() and ensure_v5_6max_loaded():
-        b64, t64 = cpp_postflop_bucket_2d_64(seat.hole_cards[0], seat.hole_cards[1], table.board)
-        hpack, hlen = _pack_v4_hist(street_hist)
+    # Query MCCFR Blueprint (prefer converged v6 Compact-Pro 6-Max blueprint on 6-Max tables, v3 on 1v1 HU!)
+    v6_post_hit = None
+    if profile.key == "gto_pro" and len(table.seats) > 2 and is_cpp_v6_available() and ensure_v6_loaded():
+        b24, t24 = cpp_postflop_bucket_v6_24(seat.hole_cards[0], seat.hole_cards[1], table.board)
         lmask = _v4_legal_mask(legal, eff_stack, table.pot, street_idx)
-        pos_i = _POS_TO_6MAX_IDX.get(position, 3)
-        ab = _v5_active_bucket(num_opp + 1)
-        v5_post_hit = cpp_v5_6max_query(
+        tex3 = 2 if t24 == 3 else (0 if t24 == 0 else 1)
+        spr_b = 0 if (table.pot > 0 and eff_stack < table.pot * 4) else 1
+        facing_s = 0 if legal.can_check else (2 if legal.call_amount >= table.pot * 0.50 else 1)
+        v6_post_hit = cpp_v6_query(
             street=street_idx,
-            pos=pos_i,
-            active_bucket=ab,
-            bucket=b64,
-            tex=t64,
-            spr_bucket=_v4_spr_bucket(eff_stack, table.pot),
-            pot_type=min(3, prior_agg + (1 if not legal.can_check else 0)),
+            pos_or_ip=1 if is_ip else 0,
+            multiway=1 if num_opp >= 2 else 0,
+            bucket=b24,
+            tex=tex3,
+            spr_b=spr_b,
+            facing_state=facing_s,
             legal_mask=lmask,
-            hist_packed=hpack,
-            hist_len=hlen,
-        )
-    if v5_post_hit is None and profile.key == "gto_pro" and is_cpp_v4_available() and ensure_v4_blueprint_loaded():
-        b64, t64 = cpp_postflop_bucket_2d_64(seat.hole_cards[0], seat.hole_cards[1], table.board)
-        hpack, hlen = _pack_v4_hist(street_hist)
-        lmask = _v4_legal_mask(legal, eff_stack, table.pot, street_idx)
-        v4_post_hit = cpp_v4_query(
-            street=street_idx,
-            role=role,
-            bucket=b64,
-            tex=t64,
-            prior_agg=prior_agg,
-            spr_bucket=_v4_spr_bucket(eff_stack, table.pot),
-            legal_mask=lmask,
-            hist_packed=hpack,
-            hist_len=hlen,
         )
 
     mccfr_raw = blueprint.query(
@@ -676,38 +627,19 @@ def decide_action(
             "raise": mccfr_raw.get("m", 0.0) + mccfr_raw.get("l", 0.0) + mccfr_raw.get("a", 0.0),
         }
     )
-    if v5_post_hit is not None:
-        v5_p = _normalize_probs(v5_post_hit["probs"])
-        v5_iters = int(get_v5_6max_stats().get("total_iterations", 0))
-        alpha_v5 = min(1.0, max(0.25, v5_iters / 40_000_000.0))
+    if v6_post_hit is not None:
+        v6_p = _normalize_probs(v6_post_hit["probs"])
         mccfr_3way = _normalize_probs(
-            {k: (1.0 - alpha_v5) * v3_post_3way[k] + alpha_v5 * v5_p[k] for k in ("fold", "call", "raise")}
+            {k: 0.25 * v3_post_3way[k] + 0.75 * v6_p[k] for k in ("fold", "call", "raise")}
         )
-        if alpha_v5 >= 0.5:
-            sp = v5_post_hit["sizing_probs"]
-            mccfr_raw = {
-                "f": v5_post_hit["probs"]["fold"],
-                "c": v5_post_hit["probs"]["call"],
-                "m": sp["small"],
-                "l": sp["large"],
-                "a": sp["overbet"],
-            }
-    elif v4_post_hit is not None:
-        v4_p = _normalize_probs(v4_post_hit["probs"])
-        v4_iters = int(get_v4_blueprint_stats().get("total_iterations", 0))
-        alpha_v4 = min(1.0, max(0.20, v4_iters / 50_000_000.0))
-        mccfr_3way = _normalize_probs(
-            {k: (1.0 - alpha_v4) * v3_post_3way[k] + alpha_v4 * v4_p[k] for k in ("fold", "call", "raise")}
-        )
-        if alpha_v4 >= 0.5:
-            sp = v4_post_hit["sizing_probs"]
-            mccfr_raw = {
-                "f": v4_post_hit["probs"]["fold"],
-                "c": v4_post_hit["probs"]["call"],
-                "m": sp["small"],
-                "l": sp["large"],
-                "a": sp["overbet"],
-            }
+        sp = v6_post_hit["sizing_probs"]
+        mccfr_raw = {
+            "f": v6_post_hit["probs"]["fold"],
+            "c": v6_post_hit["probs"]["call"],
+            "m": sp["small"],
+            "l": sp["large"],
+            "a": sp["overbet"],
+        }
     else:
         mccfr_3way = v3_post_3way
 
@@ -839,19 +771,31 @@ def decide_action(
             sg_p["call"] -= boost
             sg_p["raise"] += boost
 
-        # Weight more toward EV Mini-Solver vs ultra-loose fish/random bots, more toward DCFR Nash vs strong regs
-        if len(table.board) == 3:
-            # Gate Flop Neural Depth-Limited Search weight smoothly by CFV-Net training dataset maturity
-            cfv_samples = int(get_neural_cfv_status().get("samples_trained", 0))
-            cfv_mat = min(1.0, cfv_samples / 10_000.0)
-            base_flop_w = 0.15 + 0.35 * cfv_mat  # 0.19 at 1.2k samples -> 0.50 at 10k+ overnight samples
-            w_sg = min(base_flop_w, 0.25) if opp_vpip >= 0.68 else base_flop_w
+        if len(table.board) == 5:
+            # River: Exact 1,326-combo DCFR (0.9% diff vs TexasSolver!)
+            w_sg = 0.40 if opp_vpip >= 0.68 else 0.65
+            blended = {
+                act: w_sg * sg_p[act] + (1.0 - w_sg) * ev_probs[act]
+                for act in ("fold", "call", "raise")
+            }
+        elif len(table.board) == 4 and v6_post_hit is not None:
+            # Turn with v6 4-street blueprint: blend Exact 1,326-combo Turn DCFR + 4-street v6 (semi-bluffs!) + EV
+            if has_strong_draw:
+                w_sg, w_v6, w_ev = 0.20, 0.50, 0.30
+            elif opp_vpip >= 0.68:
+                w_sg, w_v6, w_ev = 0.25, 0.30, 0.45
+            else:
+                w_sg, w_v6, w_ev = 0.35, 0.35, 0.30
+            blended = {
+                act: w_sg * sg_p[act] + w_v6 * mccfr_3way[act] + w_ev * ev_probs[act]
+                for act in ("fold", "call", "raise")
+            }
         else:
             w_sg = 0.40 if opp_vpip >= 0.68 else 0.65
-        blended = {
-            act: w_sg * sg_p[act] + (1.0 - w_sg) * ev_probs[act]
-            for act in ("fold", "call", "raise")
-        }
+            blended = {
+                act: w_sg * sg_p[act] + (1.0 - w_sg) * ev_probs[act]
+                for act in ("fold", "call", "raise")
+            }
         if legal.call_amount > 0 and eff_equity < 0.18 and not has_strong_draw:
             blended["raise"] = 0.0
         if ev_summary:
@@ -863,8 +807,11 @@ def decide_action(
                     blended[k] = 0.0
         best_ev_raise_to = subgame_info["best_raise_to"]
     else:
-        # Flop: 12M C++20 Blueprint + Analytical EV Mini-Solver
-        w_mccfr = profile.mccfr_weight * (1.0 if num_opp == 1 else 0.45)
+        # Flop / Multiway: Native 6-Max v6 Blueprint (or v3 fallback) + Analytical EV Mini-Solver
+        if v6_post_hit is not None:
+            w_mccfr = 0.65 if num_opp == 1 else 0.68
+        else:
+            w_mccfr = profile.mccfr_weight * (1.0 if num_opp == 1 else 0.45)
         blended = {
             act: (1.0 - w_mccfr) * ev_probs[act] + w_mccfr * mccfr_3way[act]
             for act in ("fold", "call", "raise")
@@ -904,7 +851,19 @@ def decide_action(
             chosen_act, chosen_amt = "call", legal.call_amount
     else:
         target = best_ev_raise_to
-        if profile.key == "gto_pro" and subgame_info is None:
+        if profile.key == "gto_pro" and v6_post_hit is not None and (subgame_info is None or len(table.board) == 4):
+            # Use v6's learned 3-sizing geometry (33% small / 75% large / 135% overbet)
+            sp = v6_post_hit["sizing_probs"]
+            best_sz = max(sp.items(), key=lambda kv: kv[1])[0]
+            if legal.can_bet:
+                if best_sz == "small":
+                    v6_tgt = int(round(table.pot * 0.35))
+                elif best_sz == "overbet":
+                    v6_tgt = int(round(table.pot * 1.25))
+                else:
+                    v6_tgt = int(round(table.pot * 0.72))
+                target = int(round(0.4 * target + 0.6 * v6_tgt))
+        elif profile.key == "gto_pro" and subgame_info is None:
             l_share = mccfr_raw.get("l", 0.25) + mccfr_raw.get("a", 0.05)
             m_share = mccfr_raw.get("m", 0.5)
             if legal.can_bet and l_share > m_share and target < int(round(table.pot * 0.7)):

@@ -138,3 +138,32 @@ def test_v5_6max_and_rebel_1326_depth_limited_flop():
     )
     assert res is not None
     assert abs(sum(res["probs"].values()) - 1.0) < 0.02
+
+
+def test_v6_compact_6max_blueprint():
+    from bot_ai.cpp_bridge import (
+        cpp_postflop_bucket_v6_24,
+        cpp_v6_query,
+        ensure_v6_loaded,
+        get_v6_stats,
+        is_cpp_v6_available,
+    )
+
+    assert is_cpp_v6_available()
+    assert ensure_v6_loaded()
+    st = get_v6_stats()
+    assert st["total_iterations"] >= 1_000_000
+    assert st["infosets"] >= 5_000
+
+    # Preflop UTG AA should overwhelmingly raise, UTG 72o should overwhelmingly fold
+    q_aa = cpp_v6_query(0, 0, 0, cpp_preflop_exact_169(str_to_card("As"), str_to_card("Ah")), 0, 0, 0, 31)
+    q_72 = cpp_v6_query(0, 0, 0, cpp_preflop_exact_169(str_to_card("7s"), str_to_card("2d")), 0, 0, 0, 31)
+    assert q_aa is not None and q_aa["probs"]["raise"] > 0.60
+    assert q_72 is not None and q_72["probs"]["fold"] > 0.70
+
+    # Postflop 24-bucket draw separation
+    b_nfd, _ = cpp_postflop_bucket_v6_24(
+        str_to_card("As"), str_to_card("5s"),
+        [str_to_card("Ks"), str_to_card("7s"), str_to_card("2d"), str_to_card("9c")],
+    )
+    assert 0 <= b_nfd < 24 and (b_nfd % 3) == 2

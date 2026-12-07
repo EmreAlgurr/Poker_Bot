@@ -1,5 +1,157 @@
 [
   {
+    "run_id": "09179c63",
+    "timestamp": "2026-12-07T18:49:00.381009+00:00",
+    "blueprint_iterations": 12000000,
+    "infosets": 6930,
+    "avg_regret": 0.000916,
+    "pairs_per_opponent": 500,
+    "total_hands": 5000,
+    "elo": 1382,
+    "tier_tr": "Orta",
+    "overall_bb_per_100": 20.53,
+    "overall_mbb_per_hand": 205.3,
+    "elapsed_seconds": 135.39,
+    "matches": [
+      {
+        "opponent_key": "random_bot",
+        "opponent_name": "Rastgele Bot",
+        "anchor_elo": 800,
+        "pairs": 500,
+        "hands": 1000,
+        "bb_per_100": 73.25,
+        "ci95_bb_per_100": 129.4,
+        "mbb_per_hand": 732.5,
+        "win_prob": 0.9493,
+        "verdict_tr": "Üstün"
+      },
+      {
+        "opponent_key": "calling_station",
+        "opponent_name": "Calling Station",
+        "anchor_elo": 1100,
+        "pairs": 500,
+        "hands": 1000,
+        "bb_per_100": 21.67,
+        "ci95_bb_per_100": 61.04,
+        "mbb_per_hand": 216.7,
+        "win_prob": 0.7041,
+        "verdict_tr": "Üstün"
+      },
+      {
+        "opponent_key": "tag",
+        "opponent_name": "TAG Köpekbalığı",
+        "anchor_elo": 1350,
+        "pairs": 500,
+        "hands": 1000,
+        "bb_per_100": 58.51,
+        "ci95_bb_per_100": 63.71,
+        "mbb_per_hand": 585.1,
+        "win_prob": 0.9122,
+        "verdict_tr": "Üstün"
+      },
+      {
+        "opponent_key": "lag",
+        "opponent_name": "LAG Avcı",
+        "anchor_elo": 1400,
+        "pairs": 500,
+        "hands": 1000,
+        "bb_per_100": -23.86,
+        "ci95_bb_per_100": 107.99,
+        "mbb_per_hand": -238.6,
+        "win_prob": 0.278,
+        "verdict_tr": "Başabaş"
+      },
+      {
+        "opponent_key": "gto_baseline_v1",
+        "opponent_name": "Eski GTO v1 (120k El)",
+        "anchor_elo": 1550,
+        "pairs": 500,
+        "hands": 1000,
+        "bb_per_100": -26.91,
+        "ci95_bb_per_100": 87.29,
+        "mbb_per_hand": -269.1,
+        "win_prob": 0.2542,
+        "verdict_tr": "Başabaş"
+      }
+    ]
+  },
+  {
+    "run_id": "6e70cba3",
+    "timestamp": "2026-12-07T18:07:27.669349+00:00",
+    "blueprint_iterations": 12000000,
+    "infosets": 6930,
+    "avg_regret": 0.000916,
+    "pairs_per_opponent": 500,
+    "total_hands": 5000,
+    "elo": 1385,
+    "tier_tr": "Orta",
+    "overall_bb_per_100": 10.13,
+    "overall_mbb_per_hand": 101.3,
+    "elapsed_seconds": 152.79,
+    "matches": [
+      {
+        "opponent_key": "random_bot",
+        "opponent_name": "Rastgele Bot",
+        "anchor_elo": 800,
+        "pairs": 500,
+        "hands": 1000,
+        "bb_per_100": 33.95,
+        "ci95_bb_per_100": 102.5,
+        "mbb_per_hand": 339.5,
+        "win_prob": 0.7954,
+        "verdict_tr": "Üstün"
+      },
+      {
+        "opponent_key": "calling_station",
+        "opponent_name": "Calling Station",
+        "anchor_elo": 1100,
+        "pairs": 500,
+        "hands": 1000,
+        "bb_per_100": 10.18,
+        "ci95_bb_per_100": 44.53,
+        "mbb_per_hand": 101.8,
+        "win_prob": 0.6004,
+        "verdict_tr": "Üstün"
+      },
+      {
+        "opponent_key": "tag",
+        "opponent_name": "TAG Köpekbalığı",
+        "anchor_elo": 1350,
+        "pairs": 500,
+        "hands": 1000,
+        "bb_per_100": 59.15,
+        "ci95_bb_per_100": 43.22,
+        "mbb_per_hand": 591.5,
+        "win_prob": 0.9142,
+        "verdict_tr": "Net Galibiyet"
+      },
+      {
+        "opponent_key": "lag",
+        "opponent_name": "LAG Avcı",
+        "anchor_elo": 1400,
+        "pairs": 500,
+        "hands": 1000,
+        "bb_per_100": 29.52,
+        "ci95_bb_per_100": 96.7,
+        "mbb_per_hand": 295.2,
+        "win_prob": 0.7651,
+        "verdict_tr": "Üstün"
+      },
+      {
+        "opponent_key": "gto_baseline_v1",
+        "opponent_name": "Eski GTO v1 (120k El)",
+        "anchor_elo": 1550,
+        "pairs": 500,
+        "hands": 1000,
+        "bb_per_100": -82.14,
+        "ci95_bb_per_100": 85.35,
+        "mbb_per_hand": -821.4,
+        "win_prob": 0.0361,
+        "verdict_tr": "Başabaş"
+      }
+    ]
+  },
+  {
     "run_id": "cce873a0",
     "timestamp": "2026-12-07T14:09:58.431036+00:00",
     "blueprint_iterations": 12000000,

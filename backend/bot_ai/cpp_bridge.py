@@ -319,6 +319,46 @@ class _CppEngine:
                 ]
                 lib.cpp_solve_rebel_1326_batch.restype = ctypes.c_int
 
+            if self.version >= 6:
+                lib.cpp_postflop_bucket_v6_24.argtypes = [
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.POINTER(ctypes.c_int),
+                    ctypes.c_int,
+                    ctypes.POINTER(ctypes.c_int),
+                    ctypes.POINTER(ctypes.c_int),
+                ]
+                lib.cpp_postflop_bucket_v6_24.restype = None
+
+                lib.cpp_v6_train.argtypes = [
+                    ctypes.c_char_p,
+                    ctypes.c_int64,
+                    ctypes.c_int,
+                    ctypes.c_uint64,
+                    ctypes.c_int,
+                    ctypes.POINTER(CMCCFRTrainStats),
+                ]
+                lib.cpp_v6_train.restype = ctypes.c_int
+
+                lib.cpp_v6_load.argtypes = [
+                    ctypes.c_char_p,
+                    ctypes.POINTER(CMCCFRTrainStats),
+                ]
+                lib.cpp_v6_load.restype = ctypes.c_int
+
+                lib.cpp_v6_query.argtypes = [
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_uint32,
+                    ctypes.POINTER(CV4QueryResult),
+                ]
+                lib.cpp_v6_query.restype = None
+
             self.lib = lib
             self.available = True
             self.error = None
@@ -788,6 +828,136 @@ def cpp_generate_turn_cfv_dataset(
     return X, Y, M, int(ok_count)
 
 
+# ======================= v6 COMPACT-PRO 6-MAX SWEET-SPOT WRAPPERS =======================
+
+_V6_CKPT_DEFAULT = os.path.join(_BACKEND_DIR, "data", "cpp_mccfr_6max_v6.bin")
+_V6_LOADED = False
+_V6_STATS: Dict[str, Any] = {"loaded": False, "total_iterations": 0, "infosets": 0, "avg_regret": 0.0}
+
+
+def is_cpp_v6_available() -> bool:
+    return _ENGINE.available and _ENGINE.version >= 6
+
+
+def cpp_postflop_bucket_v6_24(c1: int, c2: int, board: Sequence[int]) -> Tuple[int, int]:
+    if not is_cpp_v6_available() or _ENGINE.lib is None:
+        raise RuntimeError("C++ v6 engine unavailable")
+    b_arr = (ctypes.c_int * len(board))(*board)
+    ob = ctypes.c_int(0)
+    ot = ctypes.c_int(0)
+    _ENGINE.lib.cpp_postflop_bucket_v6_24(int(c1), int(c2), b_arr, len(board), ctypes.byref(ob), ctypes.byref(ot))
+    return int(ob.value), int(ot.value)
+
+
+def cpp_v6_load(checkpoint_path: str = _V6_CKPT_DEFAULT) -> Dict[str, Any]:
+    global _V6_LOADED, _V6_STATS
+    if not is_cpp_v6_available() or _ENGINE.lib is None or not os.path.isfile(checkpoint_path):
+        return dict(_V6_STATS)
+    out = CMCCFRTrainStats()
+    ok = _ENGINE.lib.cpp_v6_load(checkpoint_path.encode("utf-8"), ctypes.byref(out))
+    if ok:
+        _V6_LOADED = True
+        _V6_STATS = {
+            "loaded": True,
+            "total_iterations": int(out.total_iterations),
+            "infosets": int(out.infosets),
+            "avg_regret": round(float(out.avg_regret), 6),
+            "strategy_delta": round(float(out.strategy_delta), 6),
+        }
+    return dict(_V6_STATS)
+
+
+def ensure_v6_loaded() -> bool:
+    if _V6_LOADED:
+        return True
+    if os.path.isfile(_V6_CKPT_DEFAULT):
+        cpp_v6_load(_V6_CKPT_DEFAULT)
+    return _V6_LOADED
+
+
+def get_v6_stats() -> Dict[str, Any]:
+    ensure_v6_loaded()
+    return dict(_V6_STATS)
+
+
+def cpp_v6_train(
+    iterations: int,
+    checkpoint_path: str = _V6_CKPT_DEFAULT,
+    num_threads: int = 12,
+    seed: int = 42,
+    reset_from_scratch: bool = False,
+) -> Dict[str, Any]:
+    global _V6_LOADED, _V6_STATS
+    if not is_cpp_v6_available() or _ENGINE.lib is None:
+        raise RuntimeError("C++ v6 engine unavailable")
+    os.makedirs(os.path.dirname(checkpoint_path), exist_ok=True)
+    out = CMCCFRTrainStats()
+    ok = _ENGINE.lib.cpp_v6_train(
+        checkpoint_path.encode("utf-8"),
+        int(iterations),
+        int(num_threads),
+        int(seed) & 0xFFFFFFFFFFFFFFFF,
+        1 if reset_from_scratch else 0,
+        ctypes.byref(out),
+    )
+    if not ok:
+        raise RuntimeError("C++ v6 MCCFR training failed to save checkpoint")
+    _V6_LOADED = True
+    _V6_STATS = {
+        "loaded": True,
+        "total_iterations": int(out.total_iterations),
+        "iterations_added": int(out.iterations_added),
+        "infosets": int(out.infosets),
+        "avg_regret": round(float(out.avg_regret), 6),
+        "strategy_delta": round(float(out.strategy_delta), 6),
+        "elapsed_seconds": round(float(out.elapsed_seconds), 2),
+        "threads_used": int(out.threads_used),
+    }
+    return dict(_V6_STATS)
+
+
+def cpp_v6_query(
+    street: int,
+    pos_or_ip: int,
+    multiway: int,
+    bucket: int,
+    tex: int,
+    spr_b: int,
+    facing_state: int,
+    legal_mask: int,
+) -> Optional[Dict[str, Any]]:
+    if not is_cpp_v6_available() or _ENGINE.lib is None or not ensure_v6_loaded():
+        return None
+    out = CV4QueryResult()
+    _ENGINE.lib.cpp_v6_query(
+        int(street),
+        int(pos_or_ip),
+        int(multiway),
+        int(bucket),
+        int(tex),
+        int(spr_b),
+        int(facing_state),
+        int(legal_mask) & 31,
+        ctypes.byref(out),
+    )
+    if out.found == 0:
+        return None
+    return {
+        "found": int(out.found),
+        "probs": {
+            "fold": float(out.prob_f),
+            "call": float(out.prob_c),
+            "raise": float(out.prob_raise_total),
+        },
+        "sizing_probs": {
+            "small": float(out.prob_m),
+            "large": float(out.prob_l),
+            "overbet": float(out.prob_a),
+        },
+        "best_action": int(out.best_action),
+    }
+
+
 # ======================= v5 NATIVE 6-MAX PLURIBUS & ReBeL-1326 WRAPPERS =======================
 
 _V5_6MAX_CKPT_DEFAULT = os.path.join(_BACKEND_DIR, "data", "cpp_mccfr_6max_v5.bin")
@@ -1059,3 +1229,133 @@ def cpp_solve_rebel_1326_batch(
         M.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
     )
     return X, Y, M, int(ok_count)
+
+
+# ======================= v6 COMPACT-PRO 6-MAX SWEET-SPOT WRAPPERS =======================
+
+_V6_CKPT_DEFAULT = os.path.join(_BACKEND_DIR, "data", "cpp_mccfr_6max_v6.bin")
+_V6_LOADED = False
+_V6_STATS: Dict[str, Any] = {"loaded": False, "total_iterations": 0, "infosets": 0, "avg_regret": 0.0}
+
+
+def is_cpp_v6_available() -> bool:
+    return _ENGINE.available and _ENGINE.version >= 6
+
+
+def cpp_postflop_bucket_v6_24(c1: int, c2: int, board: Sequence[int]) -> Tuple[int, int]:
+    if not is_cpp_v6_available() or _ENGINE.lib is None:
+        raise RuntimeError("C++ v6 engine unavailable")
+    b_arr = (ctypes.c_int * len(board))(*board)
+    ob = ctypes.c_int(0)
+    ot = ctypes.c_int(0)
+    _ENGINE.lib.cpp_postflop_bucket_v6_24(int(c1), int(c2), b_arr, len(board), ctypes.byref(ob), ctypes.byref(ot))
+    return int(ob.value), int(ot.value)
+
+
+def cpp_v6_load(checkpoint_path: str = _V6_CKPT_DEFAULT) -> Dict[str, Any]:
+    global _V6_LOADED, _V6_STATS
+    if not is_cpp_v6_available() or _ENGINE.lib is None or not os.path.isfile(checkpoint_path):
+        return dict(_V6_STATS)
+    out = CMCCFRTrainStats()
+    ok = _ENGINE.lib.cpp_v6_load(checkpoint_path.encode("utf-8"), ctypes.byref(out))
+    if ok:
+        _V6_LOADED = True
+        _V6_STATS = {
+            "loaded": True,
+            "total_iterations": int(out.total_iterations),
+            "infosets": int(out.infosets),
+            "avg_regret": round(float(out.avg_regret), 6),
+            "strategy_delta": round(float(out.strategy_delta), 6),
+        }
+    return dict(_V6_STATS)
+
+
+def ensure_v6_loaded() -> bool:
+    if _V6_LOADED:
+        return True
+    if os.path.isfile(_V6_CKPT_DEFAULT):
+        cpp_v6_load(_V6_CKPT_DEFAULT)
+    return _V6_LOADED
+
+
+def get_v6_stats() -> Dict[str, Any]:
+    ensure_v6_loaded()
+    return dict(_V6_STATS)
+
+
+def cpp_v6_train(
+    iterations: int,
+    checkpoint_path: str = _V6_CKPT_DEFAULT,
+    num_threads: int = 12,
+    seed: int = 42,
+    reset_from_scratch: bool = False,
+) -> Dict[str, Any]:
+    global _V6_LOADED, _V6_STATS
+    if not is_cpp_v6_available() or _ENGINE.lib is None:
+        raise RuntimeError("C++ v6 engine unavailable")
+    os.makedirs(os.path.dirname(checkpoint_path), exist_ok=True)
+    out = CMCCFRTrainStats()
+    ok = _ENGINE.lib.cpp_v6_train(
+        checkpoint_path.encode("utf-8"),
+        int(iterations),
+        int(num_threads),
+        int(seed) & 0xFFFFFFFFFFFFFFFF,
+        1 if reset_from_scratch else 0,
+        ctypes.byref(out),
+    )
+    if not ok:
+        raise RuntimeError("C++ v6 MCCFR training failed to save checkpoint")
+    _V6_LOADED = True
+    _V6_STATS = {
+        "loaded": True,
+        "total_iterations": int(out.total_iterations),
+        "iterations_added": int(out.iterations_added),
+        "infosets": int(out.infosets),
+        "avg_regret": round(float(out.avg_regret), 6),
+        "strategy_delta": round(float(out.strategy_delta), 6),
+        "elapsed_seconds": round(float(out.elapsed_seconds), 2),
+        "threads_used": int(out.threads_used),
+    }
+    return dict(_V6_STATS)
+
+
+def cpp_v6_query(
+    street: int,
+    pos_or_ip: int,
+    multiway: int,
+    bucket: int,
+    tex: int,
+    spr_b: int,
+    facing_state: int,
+    legal_mask: int,
+) -> Optional[Dict[str, Any]]:
+    if not is_cpp_v6_available() or _ENGINE.lib is None or not ensure_v6_loaded():
+        return None
+    out = CV4QueryResult()
+    _ENGINE.lib.cpp_v6_query(
+        int(street),
+        int(pos_or_ip),
+        int(multiway),
+        int(bucket),
+        int(tex),
+        int(spr_b),
+        int(facing_state),
+        int(legal_mask) & 31,
+        ctypes.byref(out),
+    )
+    if out.found == 0:
+        return None
+    return {
+        "found": int(out.found),
+        "probs": {
+            "fold": float(out.prob_f),
+            "call": float(out.prob_c),
+            "raise": float(out.prob_raise_total),
+        },
+        "sizing_probs": {
+            "small": float(out.prob_m),
+            "large": float(out.prob_l),
+            "overbet": float(out.prob_a),
+        },
+        "best_action": int(out.best_action),
+    }
