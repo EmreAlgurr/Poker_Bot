@@ -5,12 +5,12 @@ import type { DeepSolverStatus, LeakEntry, LeaksResponse } from '../types/poker'
 import { PlayingCard } from './PlayingCard';
 
 const SIX_MAX_SEATS: { pos: string; x: string; y: string }[] = [
-  { pos: 'CO', x: '26%', y: '10%' },
-  { pos: 'BTN', x: '74%', y: '10%' },
-  { pos: 'SB', x: '92%', y: '50%' },
-  { pos: 'BB', x: '74%', y: '90%' },
-  { pos: 'UTG', x: '26%', y: '90%' },
-  { pos: 'HJ', x: '8%', y: '50%' },
+  { pos: 'CO', x: '25%', y: '12%' },
+  { pos: 'BTN', x: '75%', y: '12%' },
+  { pos: 'SB', x: '93%', y: '50%' },
+  { pos: 'BB', x: '75%', y: '88%' },
+  { pos: 'UTG', x: '25%', y: '88%' },
+  { pos: 'HJ', x: '7%', y: '50%' },
 ];
 
 interface LeakFinderModalProps {
@@ -304,11 +304,6 @@ export const LeakFinderModal: React.FC<LeakFinderModalProps> = ({ open, fourColo
                               v6.1 Öneri: <strong className="text-emerald-400 uppercase">{lk.best_action}</strong> (%
                               {lk.gto_probs?.[lk.best_action] ?? 0})
                             </span>
-                            {isPostflop && (
-                              <span className="font-mono text-[10px] text-zinc-300 bg-[#101216] px-1.5 py-0.5 rounded border border-zinc-800">
-                                {lk.board.join(' ')}
-                              </span>
-                            )}
                           </div>
                         </div>
                       </div>
@@ -353,16 +348,16 @@ export const LeakFinderModal: React.FC<LeakFinderModalProps> = ({ open, fourColo
 
                     {/* Visual Mini Poker Table Snapshot (Expands on Click) */}
                     {isExpanded && (
-                      <div className="rounded-xl bg-[#101216] border border-zinc-800 p-4 flex flex-col gap-3">
-                        <div className="relative mx-auto w-full max-w-[440px] h-[186px] flex items-center justify-center">
+                      <div className="rounded-xl bg-[#0e1014] border border-zinc-800/90 p-4 flex flex-col gap-4">
+                        <div className="relative mx-auto w-full max-w-[540px] h-[236px] flex items-center justify-center">
                           {/* Oval Table Felt */}
-                          <div className="w-[82%] h-[76%] rounded-full bg-[#151a18] border-2 border-zinc-700/80 shadow-inner flex flex-col items-center justify-center gap-1.5 px-4">
-                            <div className="flex items-center gap-1.5 text-[10px] font-semibold text-zinc-400 tabular-nums">
-                              <span className="px-2 py-0.5 rounded bg-[#0c0e12] border border-zinc-800 text-amber-300">
-                                POT {lk.pot} ({potBb} BB)
+                          <div className="w-[78%] h-[70%] rounded-full bg-gradient-to-b from-[#17221d] to-[#101714] border border-zinc-700/70 ring-4 ring-[#181b20] shadow-[inset_0_2px_24px_rgba(0,0,0,0.65)] flex flex-col items-center justify-center gap-2 px-5">
+                            <div className="flex items-center gap-2 text-[10px] font-semibold tabular-nums">
+                              <span className="px-2.5 py-0.5 rounded-full bg-[#0b0d11]/90 border border-amber-500/30 text-amber-300">
+                                POT {potBb} BB
                               </span>
                               {lk.to_call > 0 && (
-                                <span className="px-2 py-0.5 rounded bg-rose-950/60 border border-rose-800/60 text-rose-300">
+                                <span className="px-2.5 py-0.5 rounded-full bg-rose-950/80 border border-rose-700/60 text-rose-200">
                                   CALL {callBb} BB
                                 </span>
                               )}
@@ -370,24 +365,16 @@ export const LeakFinderModal: React.FC<LeakFinderModalProps> = ({ open, fourColo
 
                             {/* Board Cards */}
                             {isPostflop ? (
-                              <div className="flex items-center gap-1 mt-0.5">
+                              <div className="flex items-center gap-1.5">
                                 {lk.board.map((c, idx) => (
-                                  <PlayingCard key={`b-${c}-${idx}`} card={c} fourColor={fourColor} size="xs" />
+                                  <PlayingCard key={`b-${c}-${idx}`} card={c} fourColor={fourColor} size="sm" />
                                 ))}
                               </div>
                             ) : (
-                              <span className="text-[10px] uppercase tracking-widest text-zinc-500 font-semibold">
-                                Preflop Konumu
+                              <span className="text-[11px] uppercase tracking-[0.2em] text-zinc-500 font-semibold py-2">
+                                Preflop
                               </span>
                             )}
-
-                            <div className="text-[10px] text-zinc-500 flex items-center gap-2">
-                              <span>{lk.hero_is_ip ? 'IP (Pozisyonda)' : 'OOP (Pozisyon Dışı)'}</span>
-                              <span>·</span>
-                              <span>Eff. Stack: {effBb} BB</span>
-                              <span>·</span>
-                              <span>Equity %{lk.equity_pct}</span>
-                            </div>
                           </div>
 
                           {/* 6-Max Seats Around Table */}
@@ -398,86 +385,83 @@ export const LeakFinderModal: React.FC<LeakFinderModalProps> = ({ open, fourColo
                               <div
                                 key={seat.pos}
                                 style={{ left: seat.x, top: seat.y }}
-                                className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+                                className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1"
                               >
+                                {isHero && (
+                                  <div className="flex items-center -space-x-1.5 drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]">
+                                    {lk.hero_cards.map((c, idx) => (
+                                      <PlayingCard
+                                        key={`hc-${c}-${idx}`}
+                                        card={c}
+                                        fourColor={fourColor}
+                                        size="xs"
+                                      />
+                                    ))}
+                                  </div>
+                                )}
+                                {isVillain && (
+                                  <div className="flex items-center -space-x-2 opacity-90">
+                                    <PlayingCard card="??" fourColor={fourColor} size="xs" />
+                                    <PlayingCard card="??" fourColor={fourColor} size="xs" />
+                                  </div>
+                                )}
                                 <div
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border flex items-center gap-1 shadow ${
+                                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border flex items-center gap-1 shadow-md ${
                                     isHero
-                                      ? 'bg-emerald-950 border-emerald-500 text-emerald-300'
+                                      ? 'bg-emerald-950/95 border-emerald-500/80 text-emerald-200'
                                       : isVillain
-                                        ? 'bg-rose-950 border-rose-600 text-rose-300'
-                                        : 'bg-[#181b20] border-zinc-800 text-zinc-500'
+                                        ? 'bg-rose-950/95 border-rose-500/70 text-rose-200'
+                                        : 'bg-[#16191e] border-zinc-800 text-zinc-500'
                                   }`}
                                 >
-                                  <span>{seat.pos}</span>
+                                  <span>{isHero ? `${seat.pos} · Sen` : seat.pos}</span>
                                   {seat.pos === 'BTN' && (
-                                    <span className="w-3.5 h-3.5 rounded-full bg-zinc-200 text-zinc-950 text-[8px] font-black inline-flex items-center justify-center">
+                                    <span className="w-3.5 h-3.5 rounded-full bg-zinc-100 text-zinc-950 text-[8px] font-black inline-flex items-center justify-center">
                                       D
                                     </span>
                                   )}
                                 </div>
-                                {isHero && (
-                                  <div className="flex items-center gap-0.5 mt-0.5">
-                                    {lk.hero_cards.map((c, idx) => (
-                                      <span
-                                        key={`hc-${idx}`}
-                                        className="px-1 py-0.2 rounded bg-zinc-900 border border-emerald-700/70 text-[9px] font-mono font-bold text-zinc-100"
-                                      >
-                                        {c}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
                               </div>
                             );
                           })}
                         </div>
 
-                        {/* v6.1 GTO Frequency Breakdown Bar */}
-                        <div className="flex flex-col gap-1">
-                          <div className="flex items-center justify-between text-[10px] text-zinc-400">
-                            <span>v6.1 GTO Frekans Dağılımı</span>
-                            <span className="tabular-nums">
-                              Raise %{lk.gto_probs.raise} · Call %{lk.gto_probs.call} · Fold %{lk.gto_probs.fold}
+                        {/* Clean Position Info Strip + v6.1 GTO Frequency Bar */}
+                        <div className="flex flex-col gap-2.5 border-t border-zinc-800/80 pt-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="px-2 py-0.5 rounded-md bg-[#181b20] border border-zinc-800 text-zinc-300">
+                                {lk.hero_is_ip ? 'IP · Pozisyonda' : 'OOP · Pozisyon Dışı'}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-md bg-[#181b20] border border-zinc-800 text-zinc-300 tabular-nums">
+                                Eff. Stack: <strong className="text-zinc-100">{effBb} BB</strong>
+                              </span>
+                              <span className="px-2 py-0.5 rounded-md bg-[#181b20] border border-zinc-800 text-zinc-300 tabular-nums">
+                                Equity: <strong className="text-emerald-300">%{lk.equity_pct}</strong>
+                              </span>
+                            </div>
+                            <span className="text-[10px] text-zinc-400 tabular-nums">
+                              v6.1 GTO · Raise %{lk.gto_probs.raise} · Call %{lk.gto_probs.call} · Fold %{lk.gto_probs.fold}
                             </span>
                           </div>
                           <div className="h-2 rounded-full overflow-hidden bg-zinc-900 flex">
                             <div
                               style={{ width: `${lk.gto_probs.raise}%` }}
-                              className="bg-rose-500/80 h-full"
+                              className="bg-rose-500/85 h-full"
                               title={`Raise %${lk.gto_probs.raise}`}
                             />
                             <div
                               style={{ width: `${lk.gto_probs.call}%` }}
-                              className="bg-emerald-500/80 h-full"
+                              className="bg-emerald-500/85 h-full"
                               title={`Call/Check %${lk.gto_probs.call}`}
                             />
                             <div
                               style={{ width: `${lk.gto_probs.fold}%` }}
-                              className="bg-sky-600/80 h-full"
+                              className="bg-sky-600/85 h-full"
                               title={`Fold %${lk.gto_probs.fold}`}
                             />
                           </div>
                         </div>
-
-                        {/* Action Sequence up to Blunder */}
-                        {lk.action_timeline && lk.action_timeline.length > 0 && (
-                          <div className="flex flex-col gap-1 border-t border-zinc-800/80 pt-2">
-                            <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">
-                              Bu Karara Kadar Olan Aksiyonlar
-                            </div>
-                            <div className="flex flex-wrap gap-1.5">
-                              {lk.action_timeline.map((step, idx) => (
-                                <span
-                                  key={idx}
-                                  className="px-2 py-0.5 rounded bg-[#181b20] border border-zinc-800 text-[10px] text-zinc-300"
-                                >
-                                  {step}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
                       </div>
                     )}
 
