@@ -443,22 +443,27 @@ def decide_action(
         )
         if v6_hit is not None:
             v6_p = _normalize_probs(v6_hit["probs"])
-            mccfr_3way = _normalize_probs(
-                {k: 0.25 * v3_3way[k] + 0.75 * v6_p[k] for k in ("fold", "call", "raise")}
-            )
+            mccfr_3way = v6_p
+            # Blend converged v6.1 169-hand exact 6-Max Nash with GTO preflop tables
+            w_mccfr = 0.55
+            if gto_probs["fold"] >= 0.80 or gto_probs["raise"] >= 0.85:
+                w_mccfr = 0.25
+            blended = {
+                act: (1.0 - w_mccfr) * gto_probs[act] + w_mccfr * mccfr_3way[act]
+                for act in ("fold", "call", "raise")
+            }
         else:
             mccfr_3way = v3_3way
-
-        # Blend GTO preflop ranges + MCCFR blueprint (protect decisive GTO folds/raises from noise!)
-        w_mccfr = profile.mccfr_weight * (0.70 if len(active_opponents) == 1 else 0.40)
-        if gto_probs["fold"] >= 0.72 or gto_probs["raise"] >= 0.80:
-            w_mccfr = min(w_mccfr, 0.10)
-        elif facing_raises_pre >= 1 and gto_probs["fold"] >= 0.60:
-            w_mccfr = min(w_mccfr, 0.12)
-        blended = {
-            act: (1.0 - w_mccfr) * gto_probs[act] + w_mccfr * mccfr_3way[act]
-            for act in ("fold", "call", "raise")
-        }
+            # Blend GTO preflop ranges + v3 MCCFR blueprint (protect decisive GTO folds/raises from noise)
+            w_mccfr = profile.mccfr_weight * (0.70 if len(active_opponents) == 1 else 0.40)
+            if gto_probs["fold"] >= 0.72 or gto_probs["raise"] >= 0.80:
+                w_mccfr = min(w_mccfr, 0.10)
+            elif facing_raises_pre >= 1 and gto_probs["fold"] >= 0.60:
+                w_mccfr = min(w_mccfr, 0.12)
+            blended = {
+                act: (1.0 - w_mccfr) * gto_probs[act] + w_mccfr * mccfr_3way[act]
+                for act in ("fold", "call", "raise")
+            }
 
         # Profile personality & exploitative adjustments
         pct = hand_strength_percentile(hand_key)
@@ -650,9 +655,7 @@ def decide_action(
     )
     if v6_post_hit is not None:
         v6_p = _normalize_probs(v6_post_hit["probs"])
-        mccfr_3way = _normalize_probs(
-            {k: 0.25 * v3_post_3way[k] + 0.75 * v6_p[k] for k in ("fold", "call", "raise")}
-        )
+        mccfr_3way = v6_p
         sp = v6_post_hit["sizing_probs"]
         mccfr_raw = {
             "f": v6_post_hit["probs"]["fold"],
@@ -794,29 +797,30 @@ def decide_action(
 
         if len(table.board) == 5:
             # River: Exact 1,326-combo DCFR (0.9% diff vs TexasSolver!)
-            w_sg = 0.40 if opp_vpip >= 0.68 else 0.65
+            w_sg = 0.65 if opp_vpip >= 0.68 else 0.85
             blended = {
                 act: w_sg * sg_p[act] + (1.0 - w_sg) * ev_probs[act]
                 for act in ("fold", "call", "raise")
             }
         elif len(table.board) == 4 and v6_post_hit is not None:
-            # Turn with v6 4-street blueprint: blend Exact 1,326-combo Turn DCFR + 4-street v6 (semi-bluffs!) + EV
+            # Turn with converged v6.1 4-street blueprint: Exact 1,326-combo Turn DCFR + v6.1 Nash
             if has_strong_draw:
-                w_sg, w_v6, w_ev = 0.20, 0.50, 0.30
+                w_sg, w_v6, w_ev = 0.35, 0.60, 0.05
             elif opp_vpip >= 0.68:
-                w_sg, w_v6, w_ev = 0.25, 0.30, 0.45
+                w_sg, w_v6, w_ev = 0.40, 0.45, 0.15
             else:
-                w_sg, w_v6, w_ev = 0.35, 0.35, 0.30
+                w_sg, w_v6, w_ev = 0.45, 0.50, 0.05
             blended = {
                 act: w_sg * sg_p[act] + w_v6 * mccfr_3way[act] + w_ev * ev_probs[act]
                 for act in ("fold", "call", "raise")
             }
         else:
-            w_sg = 0.40 if opp_vpip >= 0.68 else 0.65
+            w_sg = 0.55 if opp_vpip >= 0.68 else 0.80
             blended = {
                 act: w_sg * sg_p[act] + (1.0 - w_sg) * ev_probs[act]
                 for act in ("fold", "call", "raise")
             }
+        # Always protect against severe -EV punts (especially vs Calling Stations & 64-bucket edge cases)
         if legal.call_amount > 0 and eff_equity < 0.18 and not has_strong_draw:
             blended["raise"] = 0.0
         if ev_summary:
@@ -827,14 +831,13 @@ def decide_action(
                 if k != best_ev_key and ev_val < blunder_cut:
                     pruned = blended[k]
                     blended[k] = 0.0
-                    # If an aggressive raise is pruned, redirect continue mass to call/check (don't inflate fold!)
                     if k == "raise" and "call" in ev_summary and ev_summary["call"] >= blunder_cut:
                         blended["call"] += pruned
         best_ev_raise_to = subgame_info["best_raise_to"]
     else:
-        # Flop / Multiway: Native 6-Max v6 Blueprint (or v3 fallback) + Analytical EV Mini-Solver
+        # Flop / Multiway: Native 6-Max v6.1 Blueprint + Analytical EV Mini-Solver
         if v6_post_hit is not None:
-            w_mccfr = 0.62 if num_opp == 1 else 0.32
+            w_mccfr = 0.68 if num_opp == 1 else 0.42
         else:
             w_mccfr = profile.mccfr_weight * (1.0 if num_opp == 1 else 0.45)
         blended = {
@@ -847,7 +850,7 @@ def decide_action(
             blended["raise"] -= shift
             blended["call"] += shift
 
-        # Strict EV Blunder Guardrail: zero out actions losing > 0.25*pot vs best EV
+        # Strict EV Blunder Guardrail: zero out severe -EV punts (redirect pruned raises to call)
         if profile.key in ("gto_pro", "tag") and ev_summary:
             best_ev_key = max(ev_summary.items(), key=lambda kv: kv[1])[0]
             best_ev_val = ev_summary[best_ev_key]
