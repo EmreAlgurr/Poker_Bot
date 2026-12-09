@@ -1,17 +1,65 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronUp, Cpu, ShieldAlert, Sparkles, Trash2, X } from 'lucide-react';
 import { api } from '../api/client';
-import type { DeepSolverStatus, LeakEntry, LeaksResponse } from '../types/poker';
+import type { DeepSolverStatus, LeakEntry, LeakSeatState, LeaksResponse } from '../types/poker';
 import { PlayingCard } from './PlayingCard';
 
 const SIX_MAX_SEATS: { pos: string; x: string; y: string }[] = [
-  { pos: 'CO', x: '25%', y: '12%' },
-  { pos: 'BTN', x: '75%', y: '12%' },
+  { pos: 'CO', x: '24%', y: '14%' },
+  { pos: 'BTN', x: '76%', y: '14%' },
   { pos: 'SB', x: '93%', y: '50%' },
-  { pos: 'BB', x: '75%', y: '88%' },
-  { pos: 'UTG', x: '25%', y: '88%' },
+  { pos: 'BB', x: '76%', y: '86%' },
+  { pos: 'UTG', x: '24%', y: '86%' },
   { pos: 'HJ', x: '7%', y: '50%' },
 ];
+
+function formatActionBadge(st: LeakSeatState): { label: string; cls: string } | null {
+  if (st.folded) {
+    return {
+      label: 'FOLD',
+      cls: 'bg-zinc-900/90 border-zinc-800 text-zinc-500',
+    };
+  }
+  const act = (st.last_action || '').toLowerCase();
+  const betTxt = st.street_bet_bb > 0 ? ` ${st.street_bet_bb} BB` : '';
+  if (act === 'all_in') {
+    return {
+      label: `ALL-IN${betTxt}`,
+      cls: 'bg-rose-600/90 border-rose-400/70 text-white',
+    };
+  }
+  if (act === 'raise') {
+    return {
+      label: `RAISE${betTxt}`,
+      cls: 'bg-rose-950/95 border-rose-500/80 text-rose-200',
+    };
+  }
+  if (act === 'bet') {
+    return {
+      label: `BET${betTxt}`,
+      cls: 'bg-rose-950/95 border-rose-500/80 text-rose-200',
+    };
+  }
+  if (act === 'call') {
+    return {
+      label: `CALL${betTxt}`,
+      cls: 'bg-sky-950/95 border-sky-500/80 text-sky-200',
+    };
+  }
+  if (act === 'check') {
+    return {
+      label: 'CHECK',
+      cls: 'bg-zinc-800/95 border-zinc-600 text-zinc-200',
+    };
+  }
+  if (st.street_bet_bb > 0) {
+    return {
+      label: `${st.street_bet_bb} BB`,
+      cls: 'bg-amber-950/80 border-amber-700/60 text-amber-200',
+    };
+  }
+  return null;
+}
 
 interface LeakFinderModalProps {
   open: boolean;
@@ -349,9 +397,9 @@ export const LeakFinderModal: React.FC<LeakFinderModalProps> = ({ open, fourColo
                     {/* Visual Mini Poker Table Snapshot (Expands on Click) */}
                     {isExpanded && (
                       <div className="rounded-xl bg-[#0e1014] border border-zinc-800/90 p-4 flex flex-col gap-4">
-                        <div className="relative mx-auto w-full max-w-[540px] h-[236px] flex items-center justify-center">
+                        <div className="relative mx-auto w-full max-w-[580px] h-[268px] flex items-center justify-center">
                           {/* Oval Table Felt */}
-                          <div className="w-[78%] h-[70%] rounded-full bg-gradient-to-b from-[#17221d] to-[#101714] border border-zinc-700/70 ring-4 ring-[#181b20] shadow-[inset_0_2px_24px_rgba(0,0,0,0.65)] flex flex-col items-center justify-center gap-2 px-5">
+                          <div className="w-[74%] h-[64%] rounded-full bg-gradient-to-b from-[#17221d] to-[#101714] border border-zinc-700/70 ring-4 ring-[#181b20] shadow-[inset_0_2px_24px_rgba(0,0,0,0.65)] flex flex-col items-center justify-center gap-2 px-5">
                             <div className="flex items-center gap-2 text-[10px] font-semibold tabular-nums">
                               <span className="px-2.5 py-0.5 rounded-full bg-[#0b0d11]/90 border border-amber-500/30 text-amber-300">
                                 POT {potBb} BB
@@ -378,52 +426,99 @@ export const LeakFinderModal: React.FC<LeakFinderModalProps> = ({ open, fourColo
                           </div>
 
                           {/* 6-Max Seats Around Table */}
-                          {SIX_MAX_SEATS.map((seat) => {
-                            const isHero = seat.pos === lk.hero_pos;
-                            const isVillain = lk.villain_pos === seat.pos && !isHero;
-                            return (
-                              <div
-                                key={seat.pos}
-                                style={{ left: seat.x, top: seat.y }}
-                                className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1"
-                              >
-                                {isHero && (
-                                  <div className="flex items-center -space-x-1.5 drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]">
-                                    {lk.hero_cards.map((c, idx) => (
-                                      <PlayingCard
-                                        key={`hc-${c}-${idx}`}
-                                        card={c}
-                                        fourColor={fourColor}
-                                        size="xs"
-                                      />
-                                    ))}
-                                  </div>
-                                )}
-                                {isVillain && (
-                                  <div className="flex items-center -space-x-2 opacity-90">
-                                    <PlayingCard card="??" fourColor={fourColor} size="xs" />
-                                    <PlayingCard card="??" fourColor={fourColor} size="xs" />
-                                  </div>
-                                )}
+                          {(() => {
+                            const stateByPos = new Map<string, LeakSeatState>();
+                            if (lk.seat_states && lk.seat_states.length > 0) {
+                              for (const s of lk.seat_states) {
+                                stateByPos.set(s.pos, s);
+                              }
+                            }
+                            return SIX_MAX_SEATS.map((seat) => {
+                              const st = stateByPos.get(seat.pos);
+                              const isHero = st ? st.is_hero : seat.pos === lk.hero_pos;
+                              const isFolded = st
+                                ? st.folded
+                                : !isHero && lk.villain_pos !== seat.pos;
+                              const isActiveOpp = !isHero && !isFolded;
+                              const isAggressor =
+                                isActiveOpp &&
+                                (st
+                                  ? ['raise', 'bet', 'all_in'].includes((st.last_action || '').toLowerCase())
+                                  : lk.villain_pos === seat.pos);
+                              const isCaller =
+                                isActiveOpp &&
+                                Boolean(st && (st.last_action || '').toLowerCase() === 'call');
+                              const badge = st
+                                ? formatActionBadge(st)
+                                : isActiveOpp && lk.to_call > 0
+                                  ? {
+                                      label: `RAISE`,
+                                      cls: 'bg-rose-950/95 border-rose-500/80 text-rose-200',
+                                    }
+                                  : isFolded
+                                    ? {
+                                        label: 'FOLD',
+                                        cls: 'bg-zinc-900/90 border-zinc-800 text-zinc-500',
+                                      }
+                                    : null;
+
+                              return (
                                 <div
-                                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border flex items-center gap-1 shadow-md ${
-                                    isHero
-                                      ? 'bg-emerald-950/95 border-emerald-500/80 text-emerald-200'
-                                      : isVillain
-                                        ? 'bg-rose-950/95 border-rose-500/70 text-rose-200'
-                                        : 'bg-[#16191e] border-zinc-800 text-zinc-500'
+                                  key={seat.pos}
+                                  style={{ left: seat.x, top: seat.y }}
+                                  className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1 transition-opacity ${
+                                    isFolded ? 'opacity-40' : 'opacity-100'
                                   }`}
                                 >
-                                  <span>{isHero ? `${seat.pos} · Sen` : seat.pos}</span>
-                                  {seat.pos === 'BTN' && (
-                                    <span className="w-3.5 h-3.5 rounded-full bg-zinc-100 text-zinc-950 text-[8px] font-black inline-flex items-center justify-center">
-                                      D
+                                  {isHero && (
+                                    <div className="flex items-center -space-x-1.5 drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]">
+                                      {lk.hero_cards.map((c, idx) => (
+                                        <PlayingCard
+                                          key={`hc-${c}-${idx}`}
+                                          card={c}
+                                          fourColor={fourColor}
+                                          size="xs"
+                                        />
+                                      ))}
+                                    </div>
+                                  )}
+                                  {isActiveOpp && (
+                                    <div className="flex items-center -space-x-2">
+                                      <PlayingCard faceDown size="xs" />
+                                      <PlayingCard faceDown size="xs" />
+                                    </div>
+                                  )}
+                                  <div
+                                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border flex items-center gap-1 shadow-md whitespace-nowrap ${
+                                      isHero
+                                        ? 'bg-emerald-950/95 border-emerald-500/80 text-emerald-200'
+                                        : isAggressor
+                                          ? 'bg-rose-950/95 border-rose-500/80 text-rose-200'
+                                          : isCaller
+                                            ? 'bg-sky-950/95 border-sky-500/80 text-sky-200'
+                                            : isActiveOpp
+                                              ? 'bg-zinc-800/95 border-zinc-600 text-zinc-200'
+                                              : 'bg-[#16191e] border-zinc-800 text-zinc-500'
+                                    }`}
+                                  >
+                                    <span>{isHero ? `${seat.pos} · Sen` : seat.pos}</span>
+                                    {seat.pos === 'BTN' && (
+                                      <span className="w-3.5 h-3.5 rounded-full bg-zinc-100 text-zinc-950 text-[8px] font-black inline-flex items-center justify-center">
+                                        D
+                                      </span>
+                                    )}
+                                  </div>
+                                  {badge && (
+                                    <span
+                                      className={`px-2 py-0.2 rounded-full border text-[9px] font-bold tracking-wide tabular-nums whitespace-nowrap shadow ${badge.cls}`}
+                                    >
+                                      {badge.label}
                                     </span>
                                   )}
                                 </div>
-                              </div>
-                            );
-                          })}
+                              );
+                            });
+                          })()}
                         </div>
 
                         {/* Clean Position Info Strip + v6.1 GTO Frequency Bar */}

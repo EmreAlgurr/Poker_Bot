@@ -33,7 +33,7 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
 }) => {
   const sizeCls = SIZE_CLASSES[size] || SIZE_CLASSES.md;
 
-  if (faceDown || !card) {
+  if (faceDown || !card || card === '??') {
     return (
       <div
         className={`${sizeCls} animate-deal relative select-none border border-zinc-700 bg-[#1a1e26] shadow flex items-center justify-center overflow-hidden ${

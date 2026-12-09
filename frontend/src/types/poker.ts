@@ -428,6 +428,15 @@ export interface DeepAnalysisResult {
   elapsed_ms: number;
 }
 
+export interface LeakSeatState {
+  pos: string;
+  is_hero: boolean;
+  folded: boolean;
+  last_action: string | null;
+  street_bet_bb: number;
+  stack_bb: number;
+}
+
 export interface LeakEntry {
   id: string;
   timestamp: string;
@@ -454,6 +463,7 @@ export interface LeakEntry {
   gto_probs: { raise: number; call: number; fold: number };
   equity_pct: number;
   action_timeline?: string[];
+  seat_states?: LeakSeatState[];
   deep_analysis: DeepAnalysisResult | null;
 }
 

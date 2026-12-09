@@ -500,6 +500,30 @@ def submit_action(game_id: str, req: PlayerActionRequest) -> Dict[str, Any]:
                     for ev in table.hand_events
                     if ev.kind in ("action", "deal_street") and ev.description
                 ][-12:]
+                bb_val = max(1, int(table.big_blind))
+                last_act_by_seat: Dict[int, str] = {}
+                for ev in table.hand_events:
+                    if ev.kind == "action" and ev.street == table.phase and ev.seat is not None and ev.action:
+                        last_act_by_seat[int(ev.seat)] = str(ev.action)
+                seat_states = []
+                for s in table.seats:
+                    pos_label = table.hand_positions.get(s.seat_idx, "")
+                    if not pos_label:
+                        continue
+                    is_folded = bool(s.folded or not s.in_hand)
+                    la = last_act_by_seat.get(s.seat_idx)
+                    if is_folded and la is None:
+                        la = "fold"
+                    seat_states.append(
+                        {
+                            "pos": pos_label,
+                            "is_hero": s.seat_idx == session.hero_seat,
+                            "folded": is_folded,
+                            "last_action": la,
+                            "street_bet_bb": round(s.street_bet / bb_val, 1),
+                            "stack_bb": round(s.chips / bb_val, 1),
+                        }
+                    )
                 leak_store.record_leak(
                     hand_number=table.hand_number,
                     street=table.phase,
@@ -521,6 +545,7 @@ def submit_action(game_id: str, req: PlayerActionRequest) -> Dict[str, Any]:
                     equity_pct=float(coach_snap.get("equity_pct", 0.0)),
                     use_gto_policy=True,
                     action_timeline=timeline_msgs,
+                    seat_states=seat_states,
                 )
 
     try:
